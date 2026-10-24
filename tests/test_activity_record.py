@@ -76,6 +76,30 @@ def test_the_queue_worker_logs_the_jobs_it_runs(monkeypatch, tmp_path):
     assert entry.details["via"] == "queue"
 
 
+def test_a_job_cancelled_while_it_ran_is_no_failure_in_the_log(monkeypatch, tmp_path):
+    """The worker ends a cancelled job's FFmpeg; the error that follows is
+    the cancel, not a failure for Home and History to count."""
+    from max_cli.common.exceptions import OperationCancelled
+    from max_cli.core.catalog import runner
+    from max_cli.core.engines.task_queue import TaskStatus
+
+    task = TaskItem(
+        type=TaskType.ACTION,
+        payload={"action": "video.compress", "args": {"target": str(tmp_path)}},
+    )
+
+    def killed(action, args, **hooks):
+        task.status = TaskStatus.CANCELLED
+        raise RuntimeError("FFmpeg Error: killed")
+
+    monkeypatch.setattr(runner, "run_action", killed)
+
+    with pytest.raises(OperationCancelled):
+        runner._action_executor(task)
+
+    assert ActivityLog().get_entries() == []
+
+
 def test_a_cli_batch_is_one_entry(monkeypatch, tmp_path):
     from max_cli.core.catalog import runner
     from max_cli.interface.batch_cli import run_batch

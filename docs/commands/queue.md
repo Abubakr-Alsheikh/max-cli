@@ -27,8 +27,7 @@ Each process locks the store while it reads, changes and saves it. A task you ad
 
 Only one process runs tasks at a time. It runs them one after another, in the order you added them:
 
-- **The dashboard**, while it's open. Press `J` there to watch the tasks, whichever process runs them.
-- **The background worker** (`max queue worker`, a hidden command you don't run yourself). `--queue`, the AI agent's queued jobs and `max queue start` start it when no other process runs the queue. It runs apart from your terminal, so closing the terminal doesn't stop it. When the queue stays empty for 30 seconds, it exits. It writes what it did and what failed to `~/.max_cli/tasks/worker.log`.
+- **The background worker** (`max queue worker`, a hidden command you don't run yourself). `--queue`, the AI agent's queued jobs, `max queue start` and the dashboard start it when tasks wait and no other process runs the queue. It runs apart from your terminal and the dashboard, so closing either doesn't stop it. It runs below normal priority, and so do the FFmpeg and yt-dlp it starts: your apps and the dashboard get the processor first, and the jobs use what's left. When the queue stays empty for 30 seconds, it exits. It writes what it did and what failed to `~/.max_cli/tasks/worker.log`. Press `J` in the dashboard to watch its tasks.
 - **`max queue process`**, which runs pending tasks in your terminal until they're done.
 
 If the process running a task stops in the middle (it crashes, you end it, or the computer shuts down), the task stays marked as running. The next process that runs the queue puts it back to pending with the note "Interrupted: the worker running it stopped. It runs again." and runs it from the start. Run `max queue start` to start that worker yourself.
@@ -43,7 +42,7 @@ max queue status
 
 ## start
 
-Start the background worker yourself: for tasks you queued with `--no-process`, tasks left from earlier, or tasks a stopped worker left behind. Max prints the worker's log path. When the dashboard or a worker already runs the queue, it says so and starts nothing.
+Start the background worker yourself: for tasks you queued with `--no-process`, tasks left from earlier, or tasks a stopped worker left behind. Max prints the worker's log path. When a worker already runs the queue, it says so and starts nothing.
 
 ```bash
 max queue start
@@ -51,7 +50,7 @@ max queue start
 
 ## process
 
-Run pending tasks now, in this terminal. The command returns when no pending task is left (or after `--max` tasks). When the dashboard or the background worker already runs the queue, Max says so and leaves the tasks to it.
+Run pending tasks now, in this terminal, at normal priority. The command returns when no pending task is left (or after `--max` tasks). When the background worker already runs the queue, Max says so and leaves the tasks to it.
 
 ```bash
 max queue process [--max N]
@@ -92,10 +91,41 @@ max queue history --type download -n 5
 
 ## cancel
 
-Cancel a task. Copy the ID from `max queue status`. Max removes a pending or paused task at once. It marks a running task as cancelled. The process running it sees that within 2 seconds, even from another terminal, and moves it to history when the job stops. A download that the AI agent or the dashboard queued stops at once and Max deletes its partial files. Other jobs, including `max grab download --queue`, run to the end before they stop.
+Cancel one or more tasks. Copy the IDs from `max queue status`; the first few letters of an ID work when no other task starts with them. Max removes a pending or paused task at once. It marks a running task as cancelled, and the process running it sees that within 2 seconds, even from another terminal:
+
+- In the background worker, Max ends the programs the task started (FFmpeg, for example) and deletes the half-written output, so the job stops at once.
+- A download stops at once wherever it runs, and Max deletes its partial files.
+- Other jobs run by `max queue process` run to the end before they stop.
+
+`--all` cancels every waiting, paused and running task. Max asks first unless you pass `--force` or turned off `CONFIRM_DESTRUCTIVE`.
 
 ```bash
-max queue cancel TASK_ID
+max queue cancel TASK_ID [TASK_ID ...]
+max queue cancel 3fa2 9c1b        # the first letters are enough
+max queue cancel --all            # everything, after a yes
+```
+
+**Options:**
+
+- `--all`, `-a` - Cancel every waiting, paused and running task
+- `--force` - Don't ask before `--all`
+
+## pause
+
+Hold waiting tasks back: the worker skips them until you resume them. The running task keeps going (cancel it to stop it).
+
+```bash
+max queue pause TASK_ID [TASK_ID ...]
+max queue pause --all             # (-a) every waiting task
+```
+
+## resume
+
+Put paused tasks back in line. The last line says whether a worker runs the queue; run `max queue start` if none does.
+
+```bash
+max queue resume TASK_ID [TASK_ID ...]
+max queue resume --all            # (-a) every paused task
 ```
 
 ## retry

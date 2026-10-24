@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 
 TRUE_WORDS = frozenset({"true", "yes", "y", "1", "on"})
 FALSE_WORDS = frozenset({"false", "no", "n", "0", "off"})
+CANCELLED_NOTE = "Cancelled while it ran."
 
 
 def _is_empty(value: Any) -> bool:
@@ -221,10 +222,15 @@ def _action_executor(task: TaskItem) -> dict[str, Any]:
     except OperationCancelled:
         raise
     except Exception as e:
+        if task.status == TaskStatus.CANCELLED:
+            # The worker ended its FFmpeg: a cancel, not a failure to log.
+            raise OperationCancelled(CANCELLED_NOTE) from e
         record(
             action, args, error=str(e), seconds=time.monotonic() - started, via="queue"
         )
         raise
+    if task.status == TaskStatus.CANCELLED and not result.ok:
+        raise OperationCancelled(CANCELLED_NOTE)
     # Home and History count the work the worker did, not only what was queued.
     record(action, args, result, seconds=time.monotonic() - started, via="queue")
     if not result.ok:

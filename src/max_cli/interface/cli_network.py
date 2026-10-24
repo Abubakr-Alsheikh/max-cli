@@ -83,7 +83,7 @@ def _queue_download(url: str, **options) -> Optional[str]:
 
 def _process_downloads() -> None:
     """Run queued downloads here, unless another process runs the queue
-    (the dashboard or the background worker): that one runs them."""
+    (the background worker): that one runs them."""
     from max_cli.core.engines.task_manager import TaskManagerError
     from max_cli.core.engines.task_queue import TaskType
 

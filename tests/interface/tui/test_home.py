@@ -276,7 +276,6 @@ async def test_home_keeps_the_queue_count_while_another_process_holds_it(
     from max_cli.interface.tui.widgets.home_panel import HomePanel
 
     monkeypatch.setattr(task_manager, "STORE_LOCK_TIMEOUT_SECONDS", 1)
-    monkeypatch.setattr(task_manager.TaskManager, "start_worker", lambda self: None)
     task_manager.get_task_manager().add(TaskItem(type=TaskType.CUSTOM))
     app = MaxDashboardApp()
     async with app.run_test(size=(140, 50)) as pilot:

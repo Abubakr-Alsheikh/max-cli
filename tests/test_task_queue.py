@@ -236,3 +236,84 @@ def test_retry_leaves_a_running_task_alone(isolated_manager):
 
     assert isolated_manager.retry(task.id) is None
     assert task.status == TaskStatus.RUNNING
+
+
+class TestManyTasksAtOnce:
+    """Pause all, Resume all and `max queue cancel --all` act in one save."""
+
+    @pytest.fixture(autouse=True)
+    def _manager(self, isolated_manager):
+        self.dm = isolated_manager
+
+    def _add(self, count: int) -> list[TaskItem]:
+        return [
+            self.dm.add(TaskItem(type=TaskType.CUSTOM, title=f"job {n}"))
+            for n in range(count)
+        ]
+
+    def test_cancel_tasks_saves_once_and_names_what_it_cancelled(self, monkeypatch):
+        tasks = self._add(4)
+        saves = []
+        original = self.dm._save_queue
+        monkeypatch.setattr(self.dm, "_save_queue", lambda: saves.append(original()))
+
+        cancelled = self.dm.cancel_tasks([t.id for t in tasks[:3]] + ["missing"])
+
+        assert cancelled == [t.id for t in tasks[:3]]
+        assert len(saves) == 1
+        assert [t.id for t in self.dm.get_all()] == [tasks[3].id]
+
+    def test_pause_and_resume_touch_only_tasks_in_the_right_state(self):
+        waiting, held = self._add(2)
+        self.dm.pause(held.id)
+
+        assert self.dm.pause_tasks([waiting.id, held.id]) == [waiting.id]
+        assert self.dm.resume_tasks([waiting.id, held.id]) == [waiting.id, held.id]
+        assert {t.status for t in self.dm.get_all()} == {TaskStatus.PENDING}
+
+
+class TestCancelEndsPrograms:
+    @pytest.fixture(autouse=True)
+    def _manager(self, isolated_manager, monkeypatch):
+        self.dm = isolated_manager
+        monkeypatch.setattr(task_manager_module, "PROGRESS_SAVE_SECONDS", 0.1)
+
+    def test_the_background_worker_ends_a_cancelled_tasks_program(self, monkeypatch):
+        """FFmpeg can't hear a cancel: the worker ends it, so a cancelled
+        compression stops now instead of hours later."""
+        import subprocess
+        import sys
+        import threading
+        import time
+
+        task = self.dm.add(TaskItem(type=TaskType.CUSTOM, title="long"))
+
+        def executor(running):
+            threading.Timer(0.5, lambda: self.dm.cancel(running.id)).start()
+            subprocess.run(
+                [sys.executable, "-c", "import time; time.sleep(60)"], check=True
+            )
+            return {}
+
+        monkeypatch.setattr(task_manager_module, "get_executor", lambda t: executor)
+        started = time.monotonic()
+
+        self.dm.run_until_idle(idle_seconds=0.1)
+
+        assert time.monotonic() - started < 30
+        [done] = self.dm.get_history()
+        assert (done.id, done.status) == (task.id, TaskStatus.CANCELLED)
+
+    def test_only_programs_started_since_the_task_began_end(self, monkeypatch):
+        import subprocess
+        import sys
+        import time
+
+        older = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        try:
+            time.sleep(0.2)
+            task_manager_module._stop_children(time.time())
+            assert older.poll() is None
+        finally:
+            older.kill()
+            older.wait()

@@ -156,11 +156,13 @@ Add `--queue` to a long job and Max puts it in the queue, then starts a backgrou
 max video compress ~/Videos --queue     # one job per video
 max grab download URL --queue
 max queue status                        # what's waiting, running and done
-max queue cancel <task-id>
+max queue cancel <task-id> [<task-id> ...]
+max queue cancel --all                  # stop everything, after a yes
+max queue pause --all                   # hold the waiting jobs; resume --all lets them go
 max queue retry <task-id>
 ```
 
-`--queue` works on the video batch commands except `snap`, on `max audio compress`, `denoise` and `transcribe`, `max pdf ocr` and `max grab download`. The dashboard, the CLI and the worker share one queue, so a job you add in one shows up in the others. If the worker crashes, the next one puts its unfinished jobs back in line. `max queue process` runs the queue in your terminal instead. See [Queue](docs/commands/queue.md).
+`--queue` works on the video batch commands except `snap`, on `max audio compress`, `denoise` and `transcribe`, `max pdf ocr` and `max grab download`. The dashboard, the CLI and the worker share one queue, so a job you add in one shows up in the others. The worker runs below normal priority, so a long batch never makes the dashboard or your other apps lag. Cancelling a running job ends its FFmpeg at once and deletes the half-written file. If the worker crashes, the next one puts its unfinished jobs back in line. `max queue process` runs the queue in your terminal instead. See [Queue](docs/commands/queue.md).
 
 ## The AI agent
 

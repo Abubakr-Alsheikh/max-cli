@@ -449,7 +449,8 @@ async def test_a_long_job_is_queued_and_shown_as_queued(ai_on, dummy_video):
     )
     app = MaxDashboardApp()
     manager = get_task_manager()
-    with patch(CLIENT_PATH, return_value=model), patch.object(manager, "start_worker"):
+    # The autouse no_background_worker fixture keeps the job pending.
+    with patch(CLIENT_PATH, return_value=model):
         async with app.run_test(size=SIZE) as pilot:
             await _send(app, pilot, "compress the video in the background")
             await _replied(app, pilot)

@@ -5,6 +5,7 @@ import logging
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
@@ -17,6 +18,9 @@ FFPROBE_TIMEOUT_SECONDS = 15
 VERSION_PATTERN = re.compile(r"ffmpeg version n?(\d+)\.")
 # The first FFmpeg that reads an option's value from a file as -/option.
 FILE_OPTION_SINCE = 7
+# File times can lag the clock by a timer tick (about 16 ms on Windows) or
+# more on FAT; an output this much older than the run still counts as its own.
+PARTIAL_SLACK_SECONDS = 2
 
 
 class FFmpegEngine:
@@ -59,11 +63,18 @@ class FFmpegEngine:
         )
 
     def _run(self, cmd: list[str]):
-        """Runs the subprocess command."""
+        """Run an FFmpeg command whose last word is the output file.
+
+        A failed run (an error, or a cancelled queue task whose FFmpeg the
+        worker ended) removes the half-written output: batches skip a file
+        whose result exists, so a broken one would pass for finished work.
+        """
+        started = time.time()
         try:
             subprocess.run(cmd, check=True, capture_output=True)
         except subprocess.CalledProcessError as e:
-            error_msg = e.stderr.decode().strip()
+            _remove_partial(cmd[-1], started)
+            error_msg = (e.stderr or b"").decode(errors="replace").strip()
             raise RuntimeError(f"FFmpeg Error: {error_msg}") from e
 
     def _major_version(self) -> Optional[int]:
@@ -169,3 +180,17 @@ class FFmpegEngine:
         except ValueError:
             logger.warning("ffprobe returned no numeric duration for %s", input_path)
             return None
+
+
+def _remove_partial(target: str, started: float) -> None:
+    """Delete `target` when this run wrote it (changed since `started`).
+    An older file is the user's or an earlier run's: FFmpeg failed before
+    opening it, so it stays."""
+    if not target or target.startswith("-"):
+        return  # "-" is a pipe; an option means the command named no output
+    path = Path(target)
+    try:
+        if path.is_file() and path.stat().st_mtime >= started - PARTIAL_SLACK_SECONDS:
+            path.unlink()
+    except OSError as exc:
+        logger.warning("Could not remove the unfinished %s: %s", path, exc)

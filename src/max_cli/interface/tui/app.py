@@ -1,9 +1,12 @@
+import time
 from datetime import datetime
+from typing import Optional
 
 from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Container, Horizontal
+from textual.css.query import NoMatches
 from textual.notifications import SeverityLevel
 from textual.widget import Widget
 from textual.widgets import Footer
@@ -39,6 +42,7 @@ REFRESHABLE_PANEL_IDS = (
 AUTO_COMPACT_COLUMNS = 100
 BACK_HISTORY_LIMIT = 20
 BADGE_REFRESH_SECONDS = 2.0
+WORKER_RESTART_SECONDS = 10.0  # between starts of the background worker
 # A queued job that ended: the notice's title and severity, by task status.
 ENDED_JOB_NOTICES: dict[str, tuple[str, SeverityLevel]] = {
     "completed": ("Job finished", "information"),
@@ -258,13 +262,8 @@ class MaxDashboardApp(App):
         self._check_for_update()
         self.set_interval(2.0, self._refresh_active_panel)
         self.set_interval(BADGE_REFRESH_SECONDS, self._refresh_badges)
-        # Run queued work while the dashboard is open: "Queue for later" and
-        # tasks left from earlier runs. Nothing started this before, so
-        # queued downloads stayed pending.
-        from max_cli.core.engines.task_manager import get_task_manager
-
-        self._task_manager = get_task_manager()
-        self._task_manager.start_worker()
+        self._worker_started_at: Optional[float] = None
+        self._keep_queue_running()
 
     def _check_for_update(self) -> None:
         """Ask PyPI in a thread, at most once a day (core/engines/updates.py)."""
@@ -304,9 +303,26 @@ class MaxDashboardApp(App):
                 timeout=REMOVED_SETTINGS_NOTICE_SECONDS,
             )
 
-    def on_unmount(self) -> None:
-        if hasattr(self, "_task_manager"):
-            self._task_manager.stop_worker(wait=False)
+    def _keep_queue_running(self) -> None:
+        """Start the background worker when tasks wait and no process runs
+        them: "Queue for later", the AI page's jobs, tasks left from earlier.
+
+        The worker is a process of its own at low priority, never a thread
+        of the dashboard: FFmpeg there took the processor from the pages,
+        and with 36 videos queued the dashboard barely moved. A worker that
+        exits at once (a broken install) is started again only after
+        WORKER_RESTART_SECONDS.
+        """
+        from max_cli.core.engines.background_worker import start_background_worker
+        from max_cli.core.engines.task_manager import get_task_manager
+
+        started = self._worker_started_at
+        if started is not None and time.monotonic() - started < WORKER_RESTART_SECONDS:
+            return
+        if not get_task_manager().get_pending():
+            return
+        if start_background_worker():
+            self._worker_started_at = time.monotonic()
 
     # --- navigation ----------------------------------------------------------
 
@@ -386,6 +402,7 @@ class MaxDashboardApp(App):
             return  # shutting down
         sidebar = sidebars.first()
         self._announce_ended_jobs()
+        self._keep_queue_running()
         # One badge for Activity: new failures matter more than a queue.
         failures = 0 if self._current == "activity" else self._new_failures()
         if failures:
@@ -450,12 +467,18 @@ class MaxDashboardApp(App):
 
         Empty once the app starts shutting down and its widgets are gone; the
         2-second refresh timer can still fire then.
+
+        query_one, not query: query matches the selector against every
+        widget of every page (about 90 ms with a long queue), query_one
+        finds an id at once.
         """
-        return [
-            panel
-            for panel_id in REFRESHABLE_PANEL_IDS
-            for panel in self.query(panel_id)
-        ]
+        panels = []
+        for panel_id in REFRESHABLE_PANEL_IDS:
+            try:
+                panels.append(self.query_one(panel_id))
+            except NoMatches:
+                continue
+        return panels
 
     def _refresh_active_panel(self) -> None:
         for panel in self._refreshable_panels():

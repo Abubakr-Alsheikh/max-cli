@@ -1,7 +1,11 @@
-"""Queued work runs inside the dashboard, and the Jobs window shows it.
+"""The dashboard starts the background worker for queued work, and the Jobs
+window shows it.
 
 The maintainer queued a download from the Download page and it stayed
-pending: nothing in the dashboard started the queue worker.
+pending: nothing in the dashboard started the queue worker. Later the
+dashboard ran the queue in a thread of its own, and with 36 videos queued
+FFmpeg took the processor from it: pages barely moved. Now the worker is
+a process of its own at low priority.
 """
 
 import threading
@@ -41,26 +45,60 @@ def _find(task_id: str):
     return next((item for item in manager.get_history() if item.id == task_id), None)
 
 
+def _wait(condition) -> bool:
+    deadline = time.monotonic() + WAIT_SECONDS
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(POLL_SECONDS)
+    return condition()
+
+
 @pytest.mark.asyncio
-async def test_a_queued_download_runs_while_the_dashboard_is_open(tmp_path):
-    ok = ActionResult(True, "Downloaded: Trailer", [])
-    with patch(DOWNLOAD, return_value=ok) as download:
+async def test_queued_work_starts_the_background_worker_not_a_thread(
+    tmp_path, no_background_worker
+):
+    with patch(DOWNLOAD) as download:
         task = enqueue_action(
             get_action("grab.download"), {"url": URL, "output": str(tmp_path)}
         )
         app = MaxDashboardApp()
         async with app.run_test(size=(120, 40)) as pilot:
-            finished = await _wait_for(
-                pilot,
-                lambda: getattr(_find(task.id), "status", None) == TaskStatus.COMPLETED,
-            )
+            await pilot.pause()
 
-    assert finished, f"task stayed {_find(task.id)}"
-    download.assert_called_once()
+    assert len(no_background_worker) == 1
+    # The dashboard itself ran nothing: the worker process does.
+    download.assert_not_called()
+    assert get_task_manager().get(task.id).status == TaskStatus.PENDING
 
 
 @pytest.mark.asyncio
-async def test_queued_downloads_report_progress_and_can_be_cancelled(tmp_path):
+async def test_an_empty_queue_starts_no_worker(no_background_worker):
+    app = MaxDashboardApp()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+
+    assert no_background_worker == []
+
+
+@pytest.mark.asyncio
+async def test_work_queued_later_starts_the_worker_once(tmp_path, no_background_worker):
+    from max_cli.interface.tui import app as app_module
+
+    app = MaxDashboardApp()
+    async with app.run_test(size=(120, 40)) as pilot:
+        enqueue_action(
+            get_action("grab.download"), {"url": URL, "output": str(tmp_path)}
+        )
+        app._refresh_badges()
+        app._refresh_badges()  # the worker hasn't taken the lock yet
+        await pilot.pause()
+
+    assert len(no_background_worker) == 1
+    assert app_module.WORKER_RESTART_SECONDS > 0
+
+
+def test_queued_downloads_report_progress_and_can_be_cancelled(tmp_path):
     started = threading.Event()
 
     def slow_download(**kwargs):
@@ -85,21 +123,21 @@ async def test_queued_downloads_report_progress_and_can_be_cancelled(tmp_path):
         task = enqueue_action(
             get_action("grab.download"), {"url": URL, "output": str(tmp_path)}
         )
-        app = MaxDashboardApp()
-        async with app.run_test(size=(120, 40)) as pilot:
-            assert await _wait_for(pilot, started.is_set)
-            live = get_task_manager().get(task.id)
-            assert (live.progress, live.eta) == (50.0, "0:07")
+        manager = get_task_manager()
+        worker = threading.Thread(target=manager.process_now, daemon=True)
+        worker.start()
+        assert started.wait(WAIT_SECONDS)
+        live = manager.get(task.id)
+        assert (live.progress, live.eta) == (50.0, "0:07")
 
-            get_task_manager().cancel(task.id)
-            archived = await _wait_for(
-                pilot,
-                lambda: getattr(_find(task.id), "status", None) == TaskStatus.CANCELLED
-                # get() also searches history; the queue itself must be clear.
-                and all(item.id != task.id for item in get_task_manager().get_all()),
-            )
+        manager.cancel(task.id)
+        worker.join(WAIT_SECONDS)
 
-    assert archived, f"task is {_find(task.id)}"
+    assert _wait(
+        lambda: getattr(_find(task.id), "status", None) == TaskStatus.CANCELLED
+        # get() also searches history; the queue itself must be clear.
+        and all(item.id != task.id for item in get_task_manager().get_all())
+    ), f"task is {_find(task.id)}"
 
 
 @pytest.mark.asyncio

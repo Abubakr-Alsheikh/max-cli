@@ -151,7 +151,7 @@ The Activity page (`9`) has three tabs. Queue opens first; the Download page's Q
 The Queue tab shows the work the dashboard runs, one task at a time. At the top, four counters show what's running and waiting, and how many tasks finished or failed today. The light in the corner says whether the queue is running.
 
 - **Now running** shows the running task with its progress, speed and time left. Cancel stops it.
-- **Up next** lists the waiting tasks in the order they'll run. Each one has Pause (or Resume) and Cancel. "Pause all", "Resume all" and "Clear waiting" act on the whole list; "Clear waiting" asks first and leaves the running task alone.
+- **Up next** lists the first 20 waiting tasks in the order they'll run, and counts the rest below them. Each one has Pause (or Resume) and Cancel. "Pause all", "Resume all" and "Clear waiting" act on every waiting task, shown or not; "Clear waiting" asks first and leaves the running task alone.
 - **Finished** shows the last 8 tasks. Retry puts a failed or cancelled task back in line, "Run again" repeats a finished one, and "Open folder" opens where its files went. "All activity (History)" opens the History tab.
 
 ### History
@@ -216,9 +216,9 @@ The Settings page (`,`) edits the same settings as `max config`, saved in `~/.ma
 
 ## Jobs window
 
-Press `J` to open or close the Jobs window above the footer. It shows the task running now, with its progress, speed and time left, then the tasks waiting their turn, then the last few that finished, failed or were cancelled. It opens by itself when you press "Queue for later" on the Download page or "Add to queue" on an action's form.
+Press `J` to open or close the Jobs window above the footer. It shows the task running now, with its progress, speed and time left, then the next 6 tasks waiting their turn and how many more wait, then the last few that finished, failed or were cancelled. It opens by itself when you press "Queue for later" on the Download page or "Add to queue" on an action's form.
 
-While the dashboard is open it runs queued tasks one after another, including any left from earlier runs. To cancel or retry a task, open Activity (`9`).
+When tasks wait, including any left from earlier runs, the dashboard starts the background worker, which runs them one after another in a process of its own at below-normal priority. A batch of videos keeps the computer busy but leaves the dashboard quick. The worker keeps going after you close the dashboard; `max queue cancel --all` or `max queue pause --all` stops it from a terminal. To cancel or retry a task here, open Activity (`9`).
 
 ## Theme
 

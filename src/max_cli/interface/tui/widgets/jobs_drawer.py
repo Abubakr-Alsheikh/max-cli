@@ -20,6 +20,7 @@ from max_cli.interface.tui.widgets.sidebar import SECTION_KEYS
 
 REFRESH_SECONDS = 1.0
 FINISHED_SHOWN = 3
+WAITING_SHOWN = 6  # the window holds about 10 rows; the title counts them all
 BAR_WIDTH = 16
 # Width before the title on every row: mark (2) + " 42% " (5) + bar + 2.
 STATE_WIDTH = 2 + 5 + BAR_WIDTH + 2
@@ -154,7 +155,14 @@ class JobsDrawer(Vertical):
         running = [task for task in queued if task.status == TaskStatus.RUNNING]
         waiting = [task for task in queued if task.status != TaskStatus.RUNNING]
         finished = manager.get_history(limit=FINISHED_SHOWN)
-        lines = [job_line(task) for task in running + waiting + finished]
+        lines = [job_line(task) for task in running + waiting[:WAITING_SHOWN]]
+        if len(waiting) > WAITING_SHOWN:
+            lines.append(
+                Content.styled(
+                    f"   + {len(waiting) - WAITING_SHOWN} more waiting", "$text-muted"
+                )
+            )
+        lines += [job_line(task) for task in finished]
         signature = tuple(line.plain for line in lines)
         if signature == self._shown:
             return
