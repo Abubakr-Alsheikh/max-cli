@@ -50,11 +50,6 @@ SPINNER_SECONDS = 0.1
 MIN_SHOWN_SECONDS = 0.1
 # Below this width the examples stack in one column.
 TWO_COLUMN_MIN_WIDTH = 70
-DANGER_NOTES = {
-    "moves": "moves or renames files",
-    "overwrites": "overwrites files in place",
-    "deletes": "deletes files",
-}
 # Step kind -> (mark, ToolCard class) for the action cards.
 CARD_STATES = {
     "started": ("", "-running"),
@@ -831,7 +826,7 @@ class AIPanel(Vertical):
             # worker thread fails, as that thread has no event loop.
             self.app.push_screen(ConfirmDialog(question), done)
 
-        note = DANGER_NOTES.get(call.action.danger.value, "changes files")
+        note = call.note()
         question = f"Max wants to run: {call.describe()}\nIt {note}. Go ahead?"
         self.app.call_from_thread(ask)
         while not answered.wait(CONFIRM_POLL_SECONDS):

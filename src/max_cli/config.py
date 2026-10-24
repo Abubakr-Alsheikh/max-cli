@@ -38,6 +38,10 @@ class Settings(BaseSettings):
     # The AI agent may run commands (programs, not shell syntax), asking
     # before each one. Off unless you turn it on.
     AGENT_SHELL: bool = False
+    # The AI agent asks before long work, even when it only makes new files:
+    # video, audio, OCR or downloads on several files, or a batch of more
+    # than 10 files (core/agent/agent.py, HEAVY_BATCH_FILES).
+    AGENT_CONFIRM_HEAVY: bool = True
     # A cheaper model of the main provider for the agent's chat summaries;
     # empty uses the main model.
     AI_FAST_MODEL: str = ""

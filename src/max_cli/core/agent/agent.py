@@ -12,6 +12,10 @@ Rules from PLANS/active/dashboard-first-ai-agent.md (D4, step 4):
   PARALLEL_ACTIONS), unless their paths overlap.
 - A batch (`each`, narrowed with `select`) asks once, with the file count and
   size; over AUTO_QUEUE_FILES files a queueable action goes to the queue.
+- Long work asks first too, though it only makes new files, while
+  AGENT_CONFIRM_HEAVY is on (the default): a queueable action (video, audio,
+  OCR, downloads) on more than one file, or any batch of more than
+  HEAVY_BATCH_FILES files.
 - Every result is checked: an output file that is missing or empty turns
   the run into a failure the model hears about.
 - `remember` and `forget` keep notes across sessions (`memory.py`); the
@@ -72,6 +76,17 @@ from max_cli.core.operations.result import ActionResult
 logger = logging.getLogger(__name__)
 
 CONFIRM_DANGERS = frozenset({Danger.MOVES, Danger.OVERWRITES, Danger.DELETES})
+# Why a confirmation asks, for the CLI and the dashboard to show.
+CONFIRM_NOTES = {
+    Danger.MOVES: "moves or renames files",
+    Danger.OVERWRITES: "overwrites files in place",
+    Danger.DELETES: "deletes files",
+}
+HEAVY_NOTE = "is long work that keeps the computer busy for a while"
+# With AGENT_CONFIRM_HEAVY, a batch of more files than this asks first even
+# for quick actions. A queueable action asks from 2 files: the agent queued
+# 36 videos it found itself once, and the computer was busy for hours.
+HEAVY_BATCH_FILES = 10
 MAX_STEPS = 12  # model turns per request
 MAX_ACTIONS = 40  # tool calls per request
 PARALLEL_ACTIONS = 4  # actions from one turn that run at the same time
@@ -212,6 +227,12 @@ class ActionCall:
 
     action: Action
     arguments: dict[str, Any]
+    heavy: bool = False  # asked because it's long work (AGENT_CONFIRM_HEAVY)
+
+    def note(self) -> str:
+        """Why Max asks: "deletes files", or that it's long work."""
+        fallback = HEAVY_NOTE if self.heavy else "changes files"
+        return CONFIRM_NOTES.get(self.action.danger, fallback)
 
     def shown_arguments(self) -> dict[str, str]:
         """The arguments worth showing: set, and not off or empty."""
@@ -409,10 +430,11 @@ class Agent:
         ask: Optional[Ask] = None,
         context: bool = True,
         shell: Optional[bool] = None,
+        confirm_heavy: Optional[bool] = None,
     ) -> None:
         """`can_queue` lets the model queue long jobs, which the caller must
-        then run: the dashboard's worker, or the background worker the CLI
-        starts. `jobs_hint` names where the user follows them. `on_step`
+        then run: the background worker, which the dashboard and the CLI
+        start. `jobs_hint` names where the user follows them. `on_step`
         may be called from several threads at once, never two calls at the
         same time."""
         self.client = client
@@ -440,11 +462,12 @@ class Agent:
         self._changes = request_changes.RequestChanges("")
         self.ask_user = ask
         self.context = context
-        if shell is None:
-            from max_cli.config import settings
+        from max_cli.config import settings
 
-            shell = settings.AGENT_SHELL
-        self.shell = shell
+        self.shell = settings.AGENT_SHELL if shell is None else shell
+        self.confirm_heavy = (
+            settings.AGENT_CONFIRM_HEAVY if confirm_heavy is None else confirm_heavy
+        )
         self.scope = PathScope(cwd or Path.cwd())
         self.scope.allow(_download_folder())
         self.loaded: set[str] = set()
@@ -1085,6 +1108,14 @@ class Agent:
             )
         return found
 
+    def _is_heavy(self, action: Action, files: int) -> bool:
+        """Long work to ask about first (AGENT_CONFIRM_HEAVY): a queueable
+        action on more than one file, or a batch of more than
+        HEAVY_BATCH_FILES files of anything that makes files."""
+        if not self.confirm_heavy or action.danger == Danger.NONE:
+            return False
+        return (action.queueable and files > 1) or files > HEAVY_BATCH_FILES
+
     def _plan_first(self, action: Action) -> str:
         """Ask for a plan when a request turns to a second kind of action that
         changes files without one. Nobody to approve it means no plan needed."""
@@ -1418,6 +1449,7 @@ class Agent:
                 **checked[0][1].arguments,
                 param.name: _files_text(names, len(checked), size, len(done_already)),
             },
+            heavy=self._is_heavy(action, len(checked)),
         )
         if self.dry_run:
             self._report(
@@ -1445,9 +1477,10 @@ class Agent:
                 ensure_ascii=False,
             )[:MAX_RESULT_CHARS]
         changes_files = action.danger in CONFIRM_DANGERS and not given.get("dry_run")
-        if changes_files and action.id in self._declined:
+        asks = (changes_files or whole.heavy) and not given.get("dry_run")
+        if asks and action.id in self._declined:
             return ASKED_BEFORE_NOTE.format(label=label)
-        if changes_files and not self.confirm(whole):
+        if asks and not self.confirm(whole):
             self._declined.add(action.id)
             self._report(
                 reply,

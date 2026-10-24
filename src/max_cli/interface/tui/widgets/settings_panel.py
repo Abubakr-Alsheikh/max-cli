@@ -141,6 +141,15 @@ CARDS: tuple[tuple[str, str, tuple[SettingField, ...]], ...] = (
         "settings-agent",
         (
             SettingField(
+                "AGENT_CONFIRM_HEAVY",
+                "Ask before long work",
+                "bool",
+                "Before the agent compresses, converts or downloads several "
+                "files, or runs anything on more than 10, it asks you first. "
+                "On by default.",
+                wide=True,
+            ),
+            SettingField(
                 "AGENT_SHELL",
                 "Let the agent run commands",
                 "bool",
