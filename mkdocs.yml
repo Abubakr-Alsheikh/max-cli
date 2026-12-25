@@ -65,6 +65,7 @@ nav:
       - commands/config.md
       - commands/dashboard.md
       - commands/update.md
+      - commands/serve.md
       - commands/skill.md
   - API:
       - api/index.md

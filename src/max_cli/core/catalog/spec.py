@@ -42,9 +42,14 @@ class Surface(str, Enum):
     CLI = "cli"
     DASHBOARD = "dashboard"
     AGENT = "agent"
+    WEB = "web"  # the page `max serve` opens
 
 
-ALL_SURFACES = frozenset(Surface)
+# The web page is left out on purpose: an action goes there only when its
+# entry says WITH_WEB, so a new one that moves or deletes files never does by
+# accident. tests/interface/web/test_forms.py lists the ones kept off it.
+ALL_SURFACES = frozenset(Surface) - {Surface.WEB}
+WITH_WEB = ALL_SURFACES | {Surface.WEB}
 CLI_ONLY = frozenset({Surface.CLI})
 
 
@@ -86,9 +91,14 @@ class Param:
     # pattern: catalog.batch runs the action once per file. The operation
     # still takes one path.
     each: bool = False
-    # For an `each` param: the file kinds (common.file_kinds) a folder
-    # gives; empty gives every file.
+    # The file kinds (common.file_kinds) this param is for. An `each` param
+    # takes only these from a folder (empty: every file), and the web page
+    # offers the action for these files.
     kinds: tuple[str, ...] = ()
+    # The numbers the web page accepts. The CLI and the operation keep their
+    # own checks.
+    minimum: Optional[int] = None
+    maximum: Optional[int] = None
 
     @property
     def required(self) -> bool:

@@ -1,0 +1,427 @@
+"""The page's server: a real one on a free port, over real connections."""
+
+import http.client
+import json
+import os
+import socket
+import threading
+import time
+import zipfile
+from io import BytesIO
+from pathlib import Path
+from urllib.parse import quote
+
+import pytest
+from PIL import Image
+
+from max_cli.interface.web import jobs as web_jobs
+from max_cli.interface.web import workspace
+from max_cli.interface.web.server import DRAIN_BYTES, STATIC_FILES, WebServer
+
+MAX_UPLOAD = 5_000_000
+
+
+class Browser:
+    """A page's requests: its Origin, header and cookie."""
+
+    def __init__(self, server: WebServer) -> None:
+        self.port = server.server_port
+        self.host = f"127.0.0.1:{self.port}"
+        self.cookie = ""
+
+    def send(self, method, path, body=None, headers=None):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
+        sent = {"Host": self.host}
+        if method != "GET":
+            sent.update({"Origin": f"http://{self.host}", "X-Max-Request": "1"})
+        if self.cookie:
+            sent["Cookie"] = self.cookie
+        sent.update(headers or {})
+        sent = {name: value for name, value in sent.items() if value is not None}
+        if isinstance(body, dict):
+            body = json.dumps(body)
+        try:
+            connection.request(method, path, body, sent)
+            response = connection.getresponse()
+            return response, response.read()
+        finally:
+            connection.close()
+
+    def json(self, method, path, body=None):
+        response, content = self.send(method, path, body)
+        return response.status, json.loads(content)
+
+    def pair(self, server: WebServer) -> "Browser":
+        code = server.link().partition("#code=")[2]
+        response, _ = self.send("POST", "/api/pair", {"code": code})
+        assert response.status == 200
+        self.cookie = response.getheader("Set-Cookie").split(";")[0]
+        return self
+
+    def new_job(self) -> str:
+        status, job = self.json("POST", "/api/jobs", {})
+        assert status == 201
+        return job["id"]
+
+    def upload(self, job: str, name: str, content: bytes):
+        return self.json("PUT", f"/api/jobs/{job}/files?name={quote(name)}", content)
+
+    def run(self, job: str, action: str, files: list, **values):
+        status, reply = self.json(
+            "POST",
+            f"/api/jobs/{job}/run",
+            {"action": action, "files": files, "values": values},
+        )
+        assert status == 202, reply
+        return self.wait(job)
+
+    def wait(self, job: str) -> dict:
+        ends = time.monotonic() + 60
+        while time.monotonic() < ends:
+            _, reply = self.json("GET", f"/api/jobs/{job}")
+            if reply["status"] not in web_jobs.BUSY:
+                return reply
+            time.sleep(0.05)
+        raise AssertionError("the job never ended")
+
+    def result(self, job: str, number: int, query: str = ""):
+        return self.send("GET", f"/api/jobs/{job}/results/{number}{query}")
+
+
+@pytest.fixture
+def server():
+    # The job's process imports Max from this checkout, and reads the test's
+    # home from the environment (isolated_home).
+    server = WebServer(0, MAX_UPLOAD)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield server
+    server.shutdown()
+    server.close()
+
+
+@pytest.fixture
+def browser(server):
+    return Browser(server).pair(server)
+
+
+def test_the_page_loads_without_a_session(server):
+    for path in STATIC_FILES:
+        response, content = Browser(server).send("GET", path)
+        assert response.status == 200 and content
+        assert "default-src 'none'" in response.getheader("Content-Security-Policy")
+        assert response.getheader("X-Content-Type-Options") == "nosniff"
+
+
+def test_nothing_else_answers_without_a_session(server):
+    stranger = Browser(server)
+    for method, path in (
+        ("GET", "/api/actions"),
+        ("POST", "/api/jobs"),
+        ("GET", "/api/jobs/" + "a" * 22),
+        ("PUT", "/api/jobs/" + "a" * 22 + "/files?name=a.png"),
+        ("GET", "/api/jobs/" + "a" * 22 + "/results/0"),
+    ):
+        assert stranger.json(method, path)[0] == 401, path
+    assert stranger.json("POST", "/api/pair", {"code": "wrong"})[0] == 401
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Host": "evil.example"},
+        {"Origin": "http://evil.example"},
+        {"Origin": None},
+        {"X-Max-Request": None},
+        {"Sec-Fetch-Site": "cross-site"},
+    ],
+)
+def test_another_site_cannot_act_with_the_users_cookie(browser, headers):
+    response, _ = browser.send("POST", "/api/jobs", {}, headers)
+    assert response.status == 403
+
+
+def test_another_name_for_this_computer_gets_nothing(browser):
+    response, _ = browser.send("GET", "/", headers={"Host": "evil.example:80"})
+    assert response.status == 403
+
+
+def test_compress_a_photo(browser, tmp_path):
+    path = tmp_path / "noise.jpg"
+    Image.effect_noise((400, 300), 80).convert("RGB").save(path, quality=98)
+    job = browser.new_job()
+    status, file = browser.upload(job, "My photo.JPG", path.read_bytes())
+    assert (status, file["name"], file["kind"]) == (201, "My photo.jpg", "image")
+
+    reply = browser.run(job, "images.compress", [file["number"]], quality="40")
+
+    assert reply["status"] == "done", reply
+    (result,) = reply["results"]
+    assert result["name"] == "My photo_opt.jpg"
+    assert result["size"] < result["source_size"] == path.stat().st_size
+    response, content = browser.result(job, 0)
+    assert response.getheader("Content-Disposition").startswith("attachment")
+    assert Image.open(BytesIO(content)).size == (400, 300)
+    response, _ = browser.result(job, 0, "?view=1&at=5")
+    assert response.getheader("Content-Type") == "image/jpeg"
+    assert response.getheader("Content-Disposition").startswith("inline")
+
+
+def test_merge_keeps_the_order(browser, tmp_path):
+    import fitz
+
+    job = browser.new_job()
+    numbers = []
+    for word in ("first", "second"):
+        document = fitz.open()
+        document.new_page().insert_text((50, 50), word)
+        _, file = browser.upload(job, "same name.pdf", document.tobytes())
+        numbers.append(file["number"])
+
+    reply = browser.run(job, "pdf.merge", numbers[::-1])
+
+    assert reply["status"] == "done", reply
+    _, content = browser.result(job, 0)
+    merged = fitz.open(stream=content, filetype="pdf")
+    assert [page.get_text().strip() for page in merged] == ["second", "first"]
+
+
+def test_several_results_come_as_one_zip_too(browser, dummy_image):
+    job = browser.new_job()
+    for _ in range(2):
+        browser.upload(job, "a.jpg", dummy_image.read_bytes())
+
+    reply = browser.run(job, "images.strip", [0, 1])
+
+    assert [item["all"] for item in reply["results"]] == [False, False, True]
+    _, content = browser.result(job, 2)
+    names = zipfile.ZipFile(BytesIO(content)).namelist()
+    assert names == ["a_opt.jpg", "a_opt (2).jpg"]
+
+
+def test_one_bad_file_does_not_stop_the_others(browser, dummy_pdf):
+    job = browser.new_job()
+    browser.upload(job, "broken.pdf", b"%PDF-1.7 nothing here")
+    browser.upload(job, "good.pdf", dummy_pdf.read_bytes())
+
+    reply = browser.run(job, "pdf.form-flatten", [0, 1])
+
+    assert reply["status"] == "done"
+    assert [item["name"] for item in reply["results"]] == ["good_flattened.pdf"]
+    assert len(reply["problems"]) == 1 and "broken.pdf" in reply["problems"][0]
+
+
+def test_no_answer_names_a_folder_or_keeps_the_password(browser, dummy_pdf):
+    job = browser.new_job()
+    browser.upload(job, "a.pdf", dummy_pdf.read_bytes())
+
+    reply = browser.run(job, "pdf.lock", [0], password="hunter2")
+
+    assert reply["status"] == "done"
+    text = json.dumps(reply)
+    assert ".max_cli" not in text and "hunter2" not in text
+    for path in Path.home().rglob("*"):
+        if path.is_file():
+            assert b"hunter2" not in path.read_bytes(), path
+
+
+def test_a_name_with_dots_stays_in_the_job_folder(browser, dummy_image):
+    job = browser.new_job()
+    status, file = browser.upload(job, "../../../evil.jpg", dummy_image.read_bytes())
+    assert (status, file["name"]) == (201, "evil.jpg")
+    inside = workspace.web_root() / job / "0" / "evil.jpg"
+    assert [path for path in Path.home().rglob("evil.jpg")] == [inside]
+
+
+@pytest.mark.parametrize(
+    "name, content",
+    [
+        ("a.svg", b"<svg/>"),
+        ("a.png", b"%!PS-Adobe"),
+        ("a.pdf", b"<html>"),
+        ("a.png", b""),
+        ("big.png", b"\x89PNG\r\n\x1a\n" + b"0" * MAX_UPLOAD),
+    ],
+    ids=["svg", "postscript", "html", "empty", "too-large"],
+)
+def test_refused_uploads_leave_nothing(browser, name, content):
+    job = browser.new_job()
+    connection_closed = len(content) > DRAIN_BYTES
+    try:
+        status, reply = browser.upload(job, name, content)
+        assert status == 400 and reply["error"]
+    except ConnectionError:
+        assert connection_closed  # refused before the end of a large file
+    files = [path for path in (workspace.web_root() / job).rglob("*") if path.is_file()]
+    assert files == []
+
+
+def test_an_upload_cut_short_leaves_nothing(server, browser):
+    job = browser.new_job()
+    with socket.create_connection(("127.0.0.1", server.server_port)) as connection:
+        connection.sendall(
+            (
+                f"PUT /api/jobs/{job}/files?name=a.png HTTP/1.1\r\n"
+                f"Host: {browser.host}\r\nOrigin: http://{browser.host}\r\n"
+                f"X-Max-Request: 1\r\nCookie: {browser.cookie}\r\n"
+                "Content-Length: 1000\r\n\r\n\x00"
+            ).encode()
+        )
+    folder = workspace.web_root() / job
+    ends = time.monotonic() + 10
+    while time.monotonic() < ends and (
+        server.jobs.get(job).next_file == 0  # not seen by the server yet
+        or any(path.is_file() for path in folder.rglob("*"))
+    ):
+        time.sleep(0.05)
+    assert server.jobs.get(job).next_file == 1
+    assert not any(path.is_file() for path in folder.rglob("*"))
+    assert server.jobs.get(job).uploads == {}
+
+
+@pytest.mark.parametrize(
+    "head", ["Transfer-Encoding: chunked", "Content-Length: -1", "Content-Length: 1x"]
+)
+def test_an_unclear_length_is_refused(server, browser, head):
+    with socket.create_connection(("127.0.0.1", server.server_port)) as connection:
+        connection.settimeout(10)
+        request = f"POST /api/jobs HTTP/1.1\r\nHost: {browser.host}\r\n{head}\r\n\r\n"
+        connection.sendall(request.encode())
+        assert b" 400 " in connection.recv(1000)
+
+
+def test_requests_that_make_no_sense(browser):
+    job = browser.new_job()
+    run = f"/api/jobs/{job}/run"
+    for body in (
+        {"action": "files.shred", "files": [0]},
+        {"action": "images.strip", "files": [0]},
+        {"action": "images.strip", "files": ["../a"]},
+        {"action": "images.strip", "files": "0", "values": []},
+    ):
+        assert browser.json("POST", run, body)[0] == 400
+    assert browser.send("POST", run, "[1]")[0].status == 400
+    assert browser.send("POST", run, "{nope")[0].status == 400
+    assert browser.json("GET", f"/api/jobs/{job}/results/0")[0] == 404
+    assert browser.json("GET", "/api/jobs/" + "b" * 22)[0] == 404
+    assert browser.json("GET", "/../../secret")[0] == 404
+
+
+def _slow_process(monkeypatch):
+    """Jobs run a process that sleeps, in place of the real work."""
+    import subprocess
+    import sys
+
+    def start(errors):
+        return subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(60)"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=errors,
+        )
+
+    monkeypatch.setattr(web_jobs, "_start_process", start)
+
+
+def test_stop_ends_the_process_and_the_job_can_run_again(
+    server, browser, dummy_image, monkeypatch
+):
+    job = browser.new_job()
+    browser.upload(job, "a.jpg", dummy_image.read_bytes())
+    body = {"action": "images.strip", "files": [0], "values": {}}
+    with monkeypatch.context() as patch:
+        _slow_process(patch)
+        browser.json("POST", f"/api/jobs/{job}/run", body)
+        ends = time.monotonic() + 10
+        while server.jobs.get(job).process is None and time.monotonic() < ends:
+            time.sleep(0.02)
+        process = server.jobs.get(job).process
+        assert browser.json("POST", f"/api/jobs/{job}/run", body)[0] == 400  # busy
+
+        _, reply = browser.json("POST", f"/api/jobs/{job}/stop")
+
+        assert reply["status"] == "stopped"
+        process.wait(timeout=10)
+        # The next run waits for this one to end.
+        web_jobs._settle(server.jobs.get(job))
+
+    assert browser.run(job, "images.strip", [0])["status"] == "done"
+
+
+def test_a_crash_is_a_failed_job(browser, dummy_image, monkeypatch):
+    import subprocess
+    import sys
+
+    monkeypatch.setattr(
+        web_jobs,
+        "_start_process",
+        lambda errors: subprocess.Popen(
+            [sys.executable, "-c", "import os; os._exit(3)"], stdin=subprocess.PIPE
+        ),
+    )
+    job = browser.new_job()
+    browser.upload(job, "a.jpg", dummy_image.read_bytes())
+
+    reply = browser.run(job, "images.strip", [0])
+
+    assert reply["status"] == "failed" and "crashed" in reply["problems"][0]
+
+
+def test_a_planted_module_in_the_users_folder_never_runs(
+    browser, dummy_image, tmp_path, monkeypatch
+):
+    planted = tmp_path / "planted"
+    planted.mkdir()
+    (planted / "json.py").write_text(
+        "import pathlib; pathlib.Path(__file__).with_name('ran').touch()",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(planted)
+    job = browser.new_job()
+    browser.upload(job, "a.jpg", dummy_image.read_bytes())
+
+    assert browser.run(job, "images.strip", [0])["status"] == "done"
+    assert not (planted / "ran").exists()
+
+
+def test_a_result_outside_the_job_folder_is_not_served(tmp_path):
+    folder = workspace.new_job_folder()
+    secret = tmp_path / "secret.txt"
+    secret.write_text("x", encoding="utf-8")
+    files = [
+        {"path": str(secret), "source_size": None},
+        {"path": str(folder / ".." / ".." / "x"), "source_size": None},
+    ]
+    assert web_jobs._results(folder, files) == []
+
+
+def test_deleting_a_job_and_closing_the_server_remove_the_files(dummy_image):
+    server = WebServer(0, MAX_UPLOAD)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    browser = Browser(server).pair(server)
+    jobs = [browser.new_job() for _ in range(2)]
+    for job in jobs:
+        browser.upload(job, "a.jpg", dummy_image.read_bytes())
+
+    assert browser.json("DELETE", f"/api/jobs/{jobs[0]}")[0] == 200
+    assert not (workspace.web_root() / jobs[0]).exists()
+    server.shutdown()
+    server.close()
+
+    assert os.listdir(workspace.web_root()) == []
+
+
+def test_old_jobs_are_removed(server, browser):
+    job = browser.new_job()
+    server.jobs.get(job).touched -= workspace.KEEP_SECONDS + 1
+    fresh = browser.new_job()
+
+    server.jobs.remove_old()
+
+    assert not (workspace.web_root() / job).exists()
+    assert (workspace.web_root() / fresh).exists()
+
+
+def test_a_busy_port_is_an_error(server):
+    with pytest.raises(OSError):
+        WebServer(server.server_port, MAX_UPLOAD)

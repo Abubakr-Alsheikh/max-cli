@@ -2,6 +2,7 @@
 
 from max_cli.common import file_kinds
 from max_cli.core.catalog.spec import (
+    WITH_WEB,
     Action,
     Danger,
     Group,
@@ -13,14 +14,14 @@ from max_cli.core.presets import PDF_COMPRESS_DPI, PDF_COMPRESS_QUALITY
 
 OPS = "max_cli.core.operations.pdf"
 # The agent never gets `lock`: it would have to see your password.
-NOT_FOR_AGENT = frozenset({Surface.CLI, Surface.DASHBOARD})
+NOT_FOR_AGENT = WITH_WEB - {Surface.AGENT}
 
 
 EACH_HINT = "Or several files, a folder, or a pattern such as *.pdf."
 
 
 def _pdf(help: str = "PDF file.") -> Param:
-    return Param("target", ParamKind.FILE, help)
+    return Param("target", ParamKind.FILE, help, kinds=(file_kinds.PDF,))
 
 
 def _each_pdf(kinds: tuple[str, ...], help: str = "PDF file.") -> Param:
@@ -36,7 +37,14 @@ def _output(help: str = "Output file. Default: next to the input.") -> Param:
 
 
 def _inputs(help: str) -> Param:
-    return Param("inputs", ParamKind.FILE, help, default=None, multiple=True)
+    return Param(
+        "inputs",
+        ParamKind.FILE,
+        help,
+        default=None,
+        multiple=True,
+        kinds=(file_kinds.PDF,),
+    )
 
 
 def _dpi() -> Param:
@@ -46,6 +54,8 @@ def _dpi() -> Param:
         "Page resolution. Lower gives a smaller file.",
         default=PDF_COMPRESS_DPI,
         cli=("-d", "--dpi"),
+        minimum=20,
+        maximum=600,
     )
 
 
@@ -56,6 +66,8 @@ def _quality() -> Param:
         "JPEG quality, 1 to 100. Lower gives a smaller file.",
         default=PDF_COMPRESS_QUALITY,
         cli=("-q", "--quality"),
+        minimum=1,
+        maximum=100,
     )
 
 
@@ -65,6 +77,7 @@ GROUP = Group(
     actions=(
         Action(
             group="pdf",
+            surfaces=WITH_WEB,
             name="merge",
             guide=(
                 "Use for: joining several PDFs into one, in the order given. Not "
@@ -86,6 +99,7 @@ GROUP = Group(
         ),
         Action(
             group="pdf",
+            surfaces=WITH_WEB,
             name="compress",
             guide=(
                 "Use for: shrinking scanned PDFs (photos of pages), and any PDF "
@@ -114,6 +128,7 @@ GROUP = Group(
         ),
         Action(
             group="pdf",
+            surfaces=WITH_WEB,
             name="bundle",
             guide=(
                 "Use for: joining PDFs and making the result small in one step, "
@@ -144,6 +159,7 @@ GROUP = Group(
         ),
         Action(
             group="pdf",
+            surfaces=WITH_WEB,
             name="split",
             guide=(
                 "Use for: taking pages out of a PDF: keep a range (start to end), "
@@ -197,6 +213,7 @@ GROUP = Group(
         ),
         Action(
             group="pdf",
+            surfaces=WITH_WEB,
             name="stamp",
             guide=(
                 "Use for: writing a word such as DRAFT or CONFIDENTIAL across every "
@@ -230,6 +247,7 @@ GROUP = Group(
         ),
         Action(
             group="pdf",
+            surfaces=WITH_WEB,
             name="rip",
             guide=(
                 "Use for: saving every image inside a PDF (photos, logos, figures) "
@@ -276,6 +294,7 @@ GROUP = Group(
         ),
         Action(
             group="pdf",
+            surfaces=WITH_WEB,
             name="form-data",
             guide=(
                 "Use for: seeing a PDF form's field names and values, such as "
@@ -288,6 +307,7 @@ GROUP = Group(
         ),
         Action(
             group="pdf",
+            surfaces=WITH_WEB,
             name="form-fill",
             guide=(
                 "Use for: filling in a PDF form. How: field takes name=value pairs; "
@@ -309,6 +329,7 @@ GROUP = Group(
         ),
         Action(
             group="pdf",
+            surfaces=WITH_WEB,
             name="form-flatten",
             guide=(
                 "Use for: locking a filled form: its values become plain page "
@@ -321,6 +342,7 @@ GROUP = Group(
         ),
         Action(
             group="pdf",
+            surfaces=WITH_WEB,
             name="optimize",
             guide=(
                 "Use for: making PDFs made from text (reports, exports, ebooks) "
@@ -353,6 +375,7 @@ GROUP = Group(
         ),
         Action(
             group="pdf",
+            surfaces=WITH_WEB,
             name="compare",
             guide=(
                 "Use for: finding which pages differ between two versions of a PDF. "
@@ -361,8 +384,8 @@ GROUP = Group(
             summary="Compare two PDFs page by page.",
             operation=f"{OPS}:compare",
             params=(
-                Param("file1", ParamKind.FILE, "First PDF."),
-                Param("file2", ParamKind.FILE, "Second PDF."),
+                Param("file1", ParamKind.FILE, "First PDF.", kinds=(file_kinds.PDF,)),
+                Param("file2", ParamKind.FILE, "Second PDF.", kinds=(file_kinds.PDF,)),
             ),
             danger=Danger.NONE,
         ),

@@ -69,7 +69,7 @@ max = "max_cli.main:main"
 
 # `max skill install` copies this file; setuptools ships only .py by default.
 [tool.setuptools.package-data]
-max_cli = ["skills/*/SKILL.md"]
+max_cli = ["skills/*/SKILL.md", "interface/web/static/*"]
 
 [tool.ruff]
 line-length = 88

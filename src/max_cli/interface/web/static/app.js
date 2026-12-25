@@ -1,0 +1,428 @@
+"use strict";
+// The page for `max serve`. The server describes every action (forms.py) and
+// this file draws it. Text goes in with textContent only: file names and
+// PDF fields come from files anyone may have made.
+
+const POLL_MS = 400;
+const BUSY = ["waiting", "running"];
+const $ = (id) => document.getElementById(id);
+
+const state = {
+  setup: null, // the actions and limits
+  job: null, // promise of the job's id
+  files: [], // {name, size, kind, number, status, request}
+  action: null,
+  running: false,
+};
+
+function make(tag, props = {}, ...children) {
+  const element = Object.assign(document.createElement(tag), props);
+  element.append(...children);
+  return element;
+}
+
+function sizeText(bytes) {
+  const units = ["B", "KB", "MB", "GB"];
+  let step = 0;
+  while (bytes >= 1000 && step < units.length - 1) {
+    bytes /= 1000;
+    step += 1;
+  }
+  return `${step ? bytes.toFixed(1) : bytes} ${units[step]}`;
+}
+
+function show(element, text) {
+  element.textContent = text;
+  element.hidden = !text;
+}
+
+async function call(method, path, data) {
+  const options = { method, headers: { "X-Max-Request": "1" } };
+  if (method === "POST") options.body = JSON.stringify(data || {});
+  let response;
+  try {
+    response = await fetch(path, options);
+  } catch {
+    throw new Error("Max isn't answering. Is max serve still running?");
+  }
+  const reply = await response.json();
+  if (!response.ok) throw new Error(reply.error);
+  return reply;
+}
+
+// --- files -----------------------------------------------------------------
+
+function addFiles(list) {
+  show($("notice"), "");
+  const room = state.setup.max_files - state.files.length;
+  const chosen = [...list];
+  if (chosen.length > room) {
+    show($("notice"), `Max takes ${state.setup.max_files} files at a time.`);
+  }
+  for (const source of chosen.slice(0, room)) {
+    const file = { name: source.name, size: source.size, status: "0%" };
+    state.files.push(file);
+    if (source.size > state.setup.max_upload) {
+      fail(file, `Over the ${sizeText(state.setup.max_upload)} limit`);
+    } else {
+      upload(file, source);
+    }
+  }
+  drawFiles();
+}
+
+function fail(file, message) {
+  file.failed = true;
+  file.status = message;
+}
+
+async function upload(file, source) {
+  try {
+    state.job = state.job || call("POST", "/api/jobs").then((job) => job.id);
+    const job = await state.job;
+    if (file.removed) return;
+    Object.assign(file, await send(file, source, job), { status: "" });
+  } catch (error) {
+    if (!state.files.some((other) => other.number !== undefined)) state.job = null;
+    fail(file, error.message);
+  }
+  drawFiles();
+}
+
+// fetch can't report an upload's progress, XMLHttpRequest can.
+function send(file, source, job) {
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    file.request = request;
+    request.open("PUT", `/api/jobs/${job}/files?name=${encodeURIComponent(source.name)}`);
+    request.setRequestHeader("X-Max-Request", "1");
+    request.upload.onprogress = (event) => {
+      file.status = `${Math.floor((event.loaded / event.total) * 100)}%`;
+      if (file.sizeText) file.sizeText.textContent = file.status;
+    };
+    request.onerror = () => reject(new Error("The upload stopped. Try again."));
+    request.onload = () => {
+      let reply = {};
+      try {
+        reply = JSON.parse(request.responseText);
+      } catch {
+        // an empty answer: the message below covers it
+      }
+      if (request.status === 201) resolve(reply);
+      else reject(new Error(reply.error || "The upload failed."));
+    };
+    request.send(source);
+  });
+}
+
+async function removeFile(file) {
+  file.removed = true;
+  if (file.request) file.request.abort();
+  state.files = state.files.filter((other) => other !== file);
+  drawFiles();
+  if (file.number === undefined) return;
+  try {
+    await call("DELETE", `/api/jobs/${await state.job}/files/${file.number}`);
+  } catch (error) {
+    show($("notice"), error.message);
+  }
+}
+
+function moveUp(index) {
+  const [file] = state.files.splice(index, 1);
+  state.files.splice(index - 1, 0, file);
+  drawFiles();
+  const buttons = $("files").children[index - 1].querySelectorAll("button");
+  buttons[0].focus();
+}
+
+function drawFiles() {
+  const ordered = state.files.length > 1;
+  $("files").replaceChildren(
+    ...state.files.map((file, index) => {
+      file.sizeText = make("span", {
+        className: "file-size",
+        textContent: file.status || sizeText(file.size),
+      });
+      const row = make("li", { className: file.failed ? "failed" : "" });
+      row.append(make("span", { className: "name", textContent: file.name }), file.sizeText);
+      if (ordered && index > 0) {
+        const up = make("button", { type: "button", className: "quiet", textContent: "↑" });
+        up.setAttribute("aria-label", `Move ${file.name} up`);
+        up.disabled = state.running;
+        up.onclick = () => moveUp(index);
+        row.append(up);
+      }
+      const remove = make("button", { type: "button", className: "quiet", textContent: "✕" });
+      remove.setAttribute("aria-label", `Remove ${file.name}`);
+      remove.disabled = state.running;
+      remove.onclick = () => removeFile(file);
+      row.append(remove);
+      return row;
+    }),
+  );
+  $("clear").hidden = !state.files.length;
+  $("clear").disabled = state.running;
+  drawActions();
+}
+
+async function startOver() {
+  const job = state.job;
+  for (const file of state.files) {
+    file.removed = true;
+    if (file.request) file.request.abort();
+  }
+  Object.assign(state, { job: null, files: [], action: null });
+  $("results-card").hidden = true;
+  $("form").hidden = true;
+  show($("notice"), "");
+  drawFiles();
+  if (!job) return;
+  try {
+    await call("DELETE", `/api/jobs/${await job}`);
+  } catch (error) {
+    show($("notice"), error.message);
+  }
+}
+
+// --- actions ---------------------------------------------------------------
+
+const ready = () => state.files.filter((file) => file.number !== undefined);
+
+function fits(action, files) {
+  return (
+    files.every((file) => action.kinds.includes(file.kind)) &&
+    (action.mode !== "set" || files.length === action.count)
+  );
+}
+
+function drawActions() {
+  const files = ready();
+  const offered = files.length ? state.setup.actions.filter((item) => fits(item, files)) : [];
+  const mixed = new Set(files.map((file) => file.kind)).size > 1;
+  show($("actions-note"), mixed ? "Images and PDFs together have no action. Remove one kind." : "");
+  $("actions-card").hidden = !files.length;
+  $("actions").replaceChildren(
+    ...offered.map((action) => {
+      const button = make("button", { type: "button", textContent: action.title });
+      button.title = action.summary;
+      button.disabled = state.running;
+      button.setAttribute("aria-pressed", String(state.action === action));
+      button.onclick = () => chooseAction(action);
+      return button;
+    }),
+  );
+  if (state.action && !offered.includes(state.action)) {
+    state.action = null;
+    $("form").hidden = true;
+  }
+  const uploading = state.files.some((file) => file.number === undefined && !file.failed);
+  $("run").disabled = state.running || uploading;
+}
+
+function chooseAction(action) {
+  state.action = action;
+  $("form-title").textContent = action.title;
+  $("form-summary").textContent = action.summary;
+  $("fields").replaceChildren(...action.fields.filter((f) => !f.advanced).map(drawField));
+  const more = action.fields.filter((f) => f.advanced).map(drawField);
+  $("more-fields").replaceChildren(...more);
+  $("more").hidden = !more.length;
+  $("more").open = false;
+  show($("form-error"), "");
+  $("progress").textContent = "";
+  $("form").hidden = false;
+  drawActions();
+}
+
+function control(field) {
+  if (field.kind === "choice") {
+    const list = make("select");
+    list.append(...field.choices.map((choice) => make("option", { value: choice, textContent: choice })));
+    if (field.default !== null) list.value = field.default;
+    return list;
+  }
+  if (field.kind === "bool") {
+    return make("input", { type: "checkbox", checked: Boolean(field.default) });
+  }
+  if (field.multiple) return make("textarea", { value: (field.default || []).join("\n") });
+  const input = make("input", { value: field.default === null ? "" : field.default });
+  if (field.kind === "int" || field.kind === "float") {
+    input.type = "number";
+    input.step = field.kind === "int" ? "1" : "any";
+    if (field.minimum !== null) input.min = field.minimum;
+    if (field.maximum !== null) input.max = field.maximum;
+  } else if (field.kind === "secret") {
+    input.type = "password";
+    input.autocomplete = "new-password";
+  }
+  return input;
+}
+
+function drawField(field) {
+  const input = control(field);
+  input.id = `field-${field.name}`;
+  input.name = field.name;
+  input.required = field.required;
+  const help = make("small", {
+    id: `help-${field.name}`,
+    textContent: field.multiple ? `${field.help} One per line.` : field.help,
+  });
+  input.setAttribute("aria-describedby", help.id);
+  const label = make("label", { htmlFor: input.id });
+  if (field.kind === "bool") {
+    label.append(input, field.label);
+    return make("div", { className: "field check" }, label, help);
+  }
+  label.append(field.label);
+  return make("div", { className: "field" }, label, input, help);
+}
+
+function values() {
+  const filled = {};
+  for (const field of state.action.fields) {
+    const input = $(`field-${field.name}`);
+    if (field.kind === "bool") filled[field.name] = input.checked;
+    else if (field.multiple) filled[field.name] = input.value.split("\n").filter((line) => line.trim());
+    else filled[field.name] = input.value;
+  }
+  return filled;
+}
+
+// --- running ---------------------------------------------------------------
+
+function setRunning(running) {
+  state.running = running;
+  $("stop").hidden = !running;
+  $("picker").disabled = running;
+  drawFiles();
+}
+
+async function run(event) {
+  event.preventDefault();
+  if (state.running || !state.action) return;
+  show($("form-error"), "");
+  const broken = [...$("form").elements].find((input) => !input.checkValidity());
+  if (broken) {
+    if ($("more-fields").contains(broken)) $("more").open = true;
+    broken.focus();
+    show($("form-error"), `${broken.labels[0].textContent}: ${broken.validationMessage}`);
+    return;
+  }
+  $("results-card").hidden = true;
+  setRunning(true);
+  try {
+    const job = await state.job;
+    let status = await call("POST", `/api/jobs/${job}/run`, {
+      action: state.action.id,
+      values: values(),
+      files: ready().map((file) => file.number),
+    });
+    while (BUSY.includes(status.status)) {
+      $("progress").textContent = status.status === "waiting" ? "Waiting for a free slot..." : "Working...";
+      await new Promise((done) => setTimeout(done, POLL_MS));
+      status = await call("GET", `/api/jobs/${job}`);
+    }
+    $("progress").textContent = { done: "Done", stopped: "Stopped" }[status.status] || "";
+    if (status.status !== "stopped") drawResults(status);
+  } catch (error) {
+    $("progress").textContent = "";
+    show($("form-error"), error.message);
+  }
+  setRunning(false);
+}
+
+async function stop() {
+  try {
+    await call("POST", `/api/jobs/${await state.job}/stop`);
+  } catch (error) {
+    show($("form-error"), error.message);
+  }
+}
+
+function drawResult(job, result, number) {
+  const url = `/api/jobs/${job.id}/results/${number}`;
+  const row = make("li");
+  if (/\.(jpe?g|png|webp|gif|avif)$/i.test(result.name)) {
+    // A new address each run: the browser would show the last run's picture.
+    row.append(make("img", { src: `${url}?view=1&at=${Date.now()}`, alt: "", loading: "lazy" }));
+  }
+  row.append(make("span", { className: "name", textContent: result.all ? "Everything in one ZIP" : result.name }));
+  const size = make("span", { className: "size", textContent: sizeText(result.size) });
+  if (result.source_size) {
+    const change = Math.round((1 - result.size / result.source_size) * 100);
+    size.textContent = `${sizeText(result.source_size)} → ${sizeText(result.size)} `;
+    if (change > 0) size.append(make("span", { className: "saved", textContent: `${change}% smaller` }));
+    else if (change < 0) size.append(`${-change}% larger`);
+  }
+  const link = make("a", { href: url, download: result.name, textContent: "Download" });
+  link.setAttribute("aria-label", `Download ${result.name}`);
+  row.append(size, link);
+  return row;
+}
+
+function drawResults(job) {
+  const items = (list) => list.map((text) => make("li", { textContent: text }));
+  $("problems").replaceChildren(...items(job.problems));
+  // Files speak for themselves. Without any, the message is the answer.
+  show($("message"), job.results.length ? "" : job.messages.join(" "));
+  $("notes").replaceChildren(...items(job.notes));
+  $("values").replaceChildren(
+    ...Object.entries(job.fields).flatMap(([name, value]) => [
+      make("dt", { textContent: name }),
+      make("dd", { textContent: value }),
+    ]),
+  );
+  $("results").replaceChildren(...job.results.map((result, number) => drawResult(job, result, number)));
+  $("results-card").hidden = false;
+  $("results-title").focus();
+}
+
+// --- start -----------------------------------------------------------------
+
+async function start() {
+  const code = new URLSearchParams(location.hash.slice(1)).get("code");
+  // The code is a key: take it out of the address bar and the history.
+  if (code) history.replaceState(null, "", "/");
+  try {
+    if (code) {
+      try {
+        await call("POST", "/api/pair", { code });
+      } catch (error) {
+        // An old link in a browser that's already in still works.
+        await call("GET", "/api/actions").catch(() => {
+          throw error;
+        });
+      }
+    }
+    state.setup = await call("GET", "/api/actions");
+  } catch (error) {
+    show($("notice"), error.message);
+    return;
+  }
+  $("picker").accept = state.setup.suffixes.join(",");
+  $("files-card").hidden = false;
+}
+
+$("picker").onchange = (event) => {
+  addFiles(event.target.files);
+  event.target.value = ""; // so the same file can be chosen again
+};
+for (const name of ["dragenter", "dragover"]) {
+  $("drop").addEventListener(name, (event) => {
+    event.preventDefault();
+    $("drop").classList.add("over");
+  });
+}
+$("drop").addEventListener("dragleave", () => $("drop").classList.remove("over"));
+$("drop").addEventListener("drop", (event) => {
+  event.preventDefault();
+  $("drop").classList.remove("over");
+  if (!state.running) addFiles(event.dataTransfer.files);
+});
+// A file dropped beside the box would open in the tab and lose the page.
+for (const name of ["dragover", "drop"]) window.addEventListener(name, (event) => event.preventDefault());
+$("clear").onclick = startOver;
+$("form").onsubmit = run;
+$("stop").onclick = stop;
+start();
