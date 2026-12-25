@@ -76,7 +76,7 @@ def _run(server: "WebServer", thread: threading.Thread, open_browser: bool) -> N
     if open_browser:
         webbrowser.open(link)
     console.print("[dim]Enter: a new link. Ctrl+C: stop.[/dim]")
-    if sys.stdin.isatty():
+    if _has_keyboard():
         while True:
             try:
                 input()
@@ -86,6 +86,21 @@ def _run(server: "WebServer", thread: threading.Thread, open_browser: bool) -> N
             _show(server.link())
     while thread.is_alive():
         thread.join(WAIT_SECONDS)
+
+
+def _has_keyboard() -> bool:
+    """True when someone can type here. Windows also calls its null device a
+    terminal, and a server started without a keyboard must keep running."""
+    if not sys.stdin.isatty():
+        return False
+    if sys.platform != "win32":
+        return True
+    import ctypes
+    import msvcrt
+
+    handle = ctypes.c_void_p(msvcrt.get_osfhandle(sys.stdin.fileno()))
+    mode = ctypes.c_ulong()
+    return bool(ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(mode)))
 
 
 def _show(link: str) -> None:

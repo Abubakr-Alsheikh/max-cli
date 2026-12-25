@@ -1,5 +1,6 @@
 """`max serve`: its options, and what it prints."""
 
+import os
 import socket
 
 import pytest
@@ -76,9 +77,7 @@ def test_enter_gives_a_new_link_and_end_of_input_stops(monkeypatch, capsys):
             raise EOFError from None
 
     monkeypatch.setattr("builtins.input", press)
-    monkeypatch.setattr(
-        cli_serve.sys, "stdin", type("Tty", (), {"isatty": lambda s: True})()
-    )
+    monkeypatch.setattr(cli_serve, "_has_keyboard", lambda: True)
     thread = cli_serve.threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
@@ -88,3 +87,10 @@ def test_enter_gives_a_new_link_and_end_of_input_stops(monkeypatch, capsys):
         server.close()
 
     assert capsys.readouterr().out.count("/#code=") == 2
+
+
+def test_the_null_device_is_no_keyboard(monkeypatch):
+    """Windows calls it a terminal: max serve in the background stopped at once."""
+    with open(os.devnull, encoding="utf-8") as nothing:
+        monkeypatch.setattr(cli_serve.sys, "stdin", nothing)
+        assert not cli_serve._has_keyboard()
