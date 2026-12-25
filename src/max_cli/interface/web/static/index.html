@@ -11,7 +11,7 @@
 <body>
 <header>
   <h1><span class="mark" aria-hidden="true">◢◤</span> MAX <span class="dim">// IMAGES AND PDFS</span></h1>
-  <p>Your files stay on this computer. Max works on copies.</p>
+  <p id="where">Your files stay on this computer. Max works on copies.</p>
 </header>
 <main>
   <p id="notice" class="notice" role="alert" hidden></p>
@@ -22,7 +22,8 @@
       <button id="clear" type="button" class="quiet" hidden>Start over</button>
     </div>
     <label id="drop" class="drop">
-      <input id="picker" type="file" multiple>
+      <!-- Types, not suffixes: phones offer their photos only for image/*. -->
+      <input id="picker" type="file" accept="image/*,application/pdf" multiple>
       <strong>Choose files</strong>
       <span>or drop images and PDFs here</span>
     </label>

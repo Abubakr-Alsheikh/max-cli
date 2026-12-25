@@ -75,12 +75,12 @@ summary { cursor: pointer; color: var(--dim); min-height: 32px; }
 .problems li { color: var(--bad); margin-top: 8px; overflow-wrap: anywhere; }
 .results li { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .results li:last-child { border: 0; padding-bottom: 0; }
-.results img { width: 72px; height: 72px; object-fit: contain; background: var(--page); border-radius: 4px; }
-.results a {
+.results img { display: block; width: 72px; height: 72px; object-fit: contain; background: var(--page); border-radius: 4px; }
+.results a:not(.preview) {
   display: inline-flex; align-items: center; min-height: 44px; padding: 8px 16px;
   color: var(--cyan); border: 1px solid var(--cyan); border-radius: 6px; text-decoration: none;
 }
-.results a:hover { background: var(--raised); }
+.results a:not(.preview):hover { background: var(--raised); }
 .saved { color: var(--good); }
 dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin: 0; }
 dt { color: var(--dim); }

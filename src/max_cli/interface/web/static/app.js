@@ -345,7 +345,12 @@ function drawResult(job, result, number) {
   const row = make("li");
   if (/\.(jpe?g|png|webp|gif|avif)$/i.test(result.name)) {
     // A new address each run: the browser would show the last run's picture.
-    row.append(make("img", { src: `${url}?view=1&at=${Date.now()}`, alt: "", loading: "lazy" }));
+    const view = `${url}?view=1&at=${Date.now()}`;
+    // Opened full size, a phone can save the picture to its photos.
+    const open = make("a", { href: view, target: "_blank", rel: "noopener", className: "preview" });
+    open.setAttribute("aria-label", `Open ${result.name}`);
+    open.append(make("img", { src: view, alt: "", loading: "lazy" }));
+    row.append(open);
   }
   row.append(make("span", { className: "name", textContent: result.all ? "Everything in one ZIP" : result.name }));
   const size = make("span", { className: "size", textContent: sizeText(result.size) });
@@ -400,7 +405,9 @@ async function start() {
     show($("notice"), error.message);
     return;
   }
-  $("picker").accept = state.setup.suffixes.join(",");
+  if (state.setup.on_network) {
+    $("where").textContent = "Files go to the computer running Max, over your network. Max works on copies.";
+  }
   $("files-card").hidden = false;
 }
 

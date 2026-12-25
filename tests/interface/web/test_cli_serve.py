@@ -7,6 +7,7 @@ import pytest
 from typer.testing import CliRunner
 
 from max_cli.interface import cli_serve
+from max_cli.interface.web import network
 from max_cli.interface.web import server as web_server
 
 runner = CliRunner()
@@ -94,3 +95,22 @@ def test_the_null_device_is_no_keyboard(monkeypatch):
     with open(os.devnull, encoding="utf-8") as nothing:
         monkeypatch.setattr(cli_serve.sys, "stdin", nothing)
         assert not cli_serve._has_keyboard()
+
+
+def test_lan_shows_a_qr_code_and_a_warning_and_opens_nothing(opened, monkeypatch):
+    # The network's address is loopback here: tests open no real one.
+    monkeypatch.setattr(network, "lan_address", lambda wanted: "127.0.0.1")
+    monkeypatch.setattr(web_server.WebServer, "on_network", True)
+
+    result = runner.invoke(cli_serve.app, ["--lan", "--port", str(_free_port())])
+
+    assert result.exit_code == 0, result.output
+    assert "plain HTTP" in result.output and "Scan this" in result.output
+    assert "/#code=" in result.output and "firewall" in result.output
+    assert opened == []
+
+
+def test_no_network_exits_1(opened, monkeypatch):
+    monkeypatch.setattr(network, "_adapters", lambda: [])
+    result = runner.invoke(cli_serve.app, ["--lan"])
+    assert result.exit_code == 1 and "home network" in result.output

@@ -4,6 +4,7 @@ import http.client
 import json
 import os
 import socket
+import sys
 import threading
 import time
 import zipfile
@@ -16,6 +17,7 @@ from PIL import Image
 
 from max_cli.interface.web import jobs as web_jobs
 from max_cli.interface.web import workspace
+from max_cli.interface.web.security import AccessDenied
 from max_cli.interface.web.server import DRAIN_BYTES, STATIC_FILES, WebServer
 
 MAX_UPLOAD = 5_000_000
@@ -425,3 +427,29 @@ def test_old_jobs_are_removed(server, browser):
 def test_a_busy_port_is_an_error(server):
     with pytest.raises(OSError):
         WebServer(server.server_port, MAX_UPLOAD)
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="macOS has only 127.0.0.1")
+def test_on_the_network_only_its_own_address_is_a_host():
+    """127.0.0.2 stands in for the network's address: tests open no real one."""
+    server = WebServer(0, MAX_UPLOAD, "127.0.0.2")
+    seen: list = []
+    server.on_pair = seen.append
+    try:
+        assert server.on_network
+        assert server.link().startswith(f"http://127.0.0.2:{server.server_port}/#code=")
+        assert server.socket.getsockname()[0] == "127.0.0.2"
+        own = f"127.0.0.2:{server.server_port}"
+        assert server.access.check_host([own]) == own
+        with pytest.raises(AccessDenied):
+            server.access.check_host([f"127.0.0.1:{server.server_port}"])
+    finally:
+        server.close()
+
+
+def test_the_terminal_hears_of_each_browser(server):
+    seen: list = []
+    server.on_pair = seen.append
+    Browser(server).pair(server)
+    Browser(server).json("POST", "/api/pair", {"code": "wrong"})
+    assert seen == ["127.0.0.1"]

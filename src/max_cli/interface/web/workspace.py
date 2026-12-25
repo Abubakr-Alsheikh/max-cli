@@ -14,7 +14,7 @@ import unicodedata
 from pathlib import Path, PurePosixPath
 
 from max_cli.common.exceptions import ValidationError
-from max_cli.common.file_kinds import IMAGE, KIND_SUFFIXES, PDF, kind_of
+from max_cli.common.file_kinds import IMAGE, PDF, kind_of
 
 logger = logging.getLogger(__name__)
 
@@ -77,15 +77,6 @@ def clean_name(name: str) -> str:
     if stem.split(".")[0].strip().lower() in WINDOWS_DEVICES:
         stem = f"_{stem}"
     return f"{stem}{suffix.lower()}"
-
-
-def accepted_suffixes() -> list[str]:
-    """What the page's file chooser offers."""
-    return sorted(
-        suffix
-        for kind in ACCEPTED_KINDS
-        for suffix in KIND_SUFFIXES[kind] - REFUSED_SUFFIXES
-    )
 
 
 def accepted_kind(name: str) -> str:

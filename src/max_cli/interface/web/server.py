@@ -20,7 +20,7 @@ from typing import Any, Callable, Optional
 from urllib.parse import parse_qs, quote, urlsplit
 
 from max_cli.common.exceptions import MaxError, ResourceNotFoundError, ValidationError
-from max_cli.interface.web import forms, workspace
+from max_cli.interface.web import forms
 from max_cli.interface.web.jobs import CHUNK_BYTES, MAX_FILES, Job, Jobs
 from max_cli.interface.web.security import SECURITY_HEADERS, Access, AccessDenied
 
@@ -77,13 +77,21 @@ class WebServer(ThreadingHTTPServer):
     # On Windows, reuse lets another program take over a port in use.
     allow_reuse_address = sys.platform != "win32"
 
-    def __init__(self, port: int, max_upload: int) -> None:
+    def __init__(self, port: int, max_upload: int, address: str = LOOPBACK) -> None:
         self.max_upload = max_upload
+        self.address = address
+        # Called with the address of each browser that gets in.
+        self.on_pair: Callable[[str], None] = lambda client: None
         self._connections = threading.BoundedSemaphore(MAX_CONNECTIONS)
         self._next_clean = time.monotonic() + CLEAN_EVERY_SECONDS
-        super().__init__((LOOPBACK, port), Handler)
-        self.access = Access(self.server_port, LOOPBACK_NAMES)
+        super().__init__((address, port), Handler)
+        hosts = (address,) if self.on_network else LOOPBACK_NAMES
+        self.access = Access(self.server_port, hosts)
         self.jobs = Jobs()
+
+    @property
+    def on_network(self) -> bool:
+        return self.address != LOOPBACK
 
     def server_bind(self) -> None:
         exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
@@ -92,12 +100,14 @@ class WebServer(ThreadingHTTPServer):
         # HTTPServer's own version looks up this computer's name, which can
         # take seconds.
         TCPServer.server_bind(self)
-        self.server_name = LOOPBACK
+        self.server_name = self.address
         self.server_port = self.socket.getsockname()[1]
 
     def link(self) -> str:
         """A link that lets one browser in. The one before stops working."""
-        return f"http://{LOOPBACK}:{self.server_port}/#code={self.access.new_code()}"
+        return (
+            f"http://{self.address}:{self.server_port}/#code={self.access.new_code()}"
+        )
 
     def process_request(self, request: Any, client_address: Any) -> None:
         if not self._connections.acquire(blocking=False):
@@ -247,12 +257,13 @@ class Handler(BaseHTTPRequestHandler):
     def pair(self) -> None:
         cookie = self.server.access.pair(str(self._json().get("code", "")))
         self._reply({"ok": True}, Set_Cookie=cookie)
+        self.server.on_pair(self.client_address[0])
 
     def actions(self) -> None:
         self._reply(
             {
                 "actions": [forms.describe(action) for action in forms.web_actions()],
-                "suffixes": workspace.accepted_suffixes(),
+                "on_network": self.server.on_network,
                 "max_upload": self.server.max_upload,
                 "max_files": MAX_FILES,
             }
@@ -365,12 +376,14 @@ def _route(method: str, path: str) -> tuple[str, dict[str, Any]]:
     raise ResourceNotFoundError("Nothing here.")
 
 
-def open_server(port: Optional[int], max_upload: int) -> WebServer:
+def open_server(
+    port: Optional[int], max_upload: int, address: str = LOOPBACK
+) -> WebServer:
     """A server on `port`. With None: the usual port, or any free one when
     another program has it. Raises OSError for a chosen port in use."""
     if port is not None:
-        return WebServer(port, max_upload)
+        return WebServer(port, max_upload, address)
     try:
-        return WebServer(DEFAULT_PORT, max_upload)
+        return WebServer(DEFAULT_PORT, max_upload, address)
     except OSError:
-        return WebServer(0, max_upload)
+        return WebServer(0, max_upload, address)
