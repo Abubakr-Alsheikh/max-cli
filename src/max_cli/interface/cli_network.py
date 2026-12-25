@@ -15,7 +15,7 @@ from rich.text import Text
 from max_cli.common.events import get_emitter
 from max_cli.common.logger import console, log_error, log_success
 from max_cli.config import settings
-from max_cli.core.engines.network_engine import POT_PROVIDER_PACKAGE
+from max_cli.core.engines.network_engine import POT_PROVIDER_REQUIREMENT
 from max_cli.core.presets import (
     DOWNLOAD_SORT_ALBUM,
     DOWNLOAD_SORT_ARTIST_ALBUM,
@@ -630,7 +630,7 @@ def pot_setup(
     console.print(
         "[cyan]This will install the bgutil POT provider to fix YouTube 403/SABR errors:[/cyan]"
     )
-    console.print(f"  1. pip install -U {POT_PROVIDER_PACKAGE} (yt-dlp plugin)")
+    console.print(f"  1. pip install -U {POT_PROVIDER_REQUIREMENT} (yt-dlp plugin)")
     console.print(
         "  2. git clone bgutil-ytdlp-pot-provider (to ~/bgutil-ytdlp-pot-provider)"
     )

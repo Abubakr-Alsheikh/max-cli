@@ -1,4 +1,5 @@
 import dataclasses
+import re
 import shutil
 import subprocess
 import tarfile
@@ -25,16 +26,43 @@ POT_PROVIDER_PACKAGE = "bgutil-ytdlp-pot-provider"
 POT_TIMEOUT_ATTEMPTS = 2
 POT_TIMEOUT_MESSAGE = (
     "The YouTube token helper (bgutil POT provider) didn't answer in time. "
-    "Try again; it's often slow on its first start. If it keeps failing, run "
-    "`max grab pot-setup` or pick another player client in Advanced mode."
+    "Try again; it's often slow on its first start."
+)
+ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+# yt-dlp ends sign-in errors with its own command line options, which Max
+# doesn't have: "Use --cookies-from-browser or --cookies for the ...".
+YT_DLP_OPTION_ADVICE = re.compile(r"\s*\bUse --.*", re.DOTALL)
+BOT_CHECK_MARK = "not a bot"
+BOT_CHECK_MESSAGE = (
+    'YouTube refused this connection with its "confirm you\'re not a bot" check. '
+    "It often does that to VPNs. Turn the VPN off or switch to another server, "
+    "then try again. Max's YouTube fix doesn't get past this check."
 )
 POT_PROVIDER_VERSION = "1.3.1"
+POT_PROVIDER_REQUIREMENT = f"{POT_PROVIDER_PACKAGE}=={POT_PROVIDER_VERSION}"
 POT_SERVER_DIR = Path.home() / "bgutil-ytdlp-pot-provider"
 POT_SERVER_URL = "https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git"
 CANVAS_MIRROR_URL = (
     "https://registry.npmmirror.com/-/binary/canvas/v3.2.1/"
     "canvas-v3.2.1-napi-v7-win32-x64.tar.gz"
 )
+
+
+def _readable_error(error: Exception) -> str:
+    """yt-dlp's error as plain text, without colour codes or its CLI advice."""
+    text = ANSI_ESCAPE.sub("", str(error)).replace("ERROR: ", "").strip()
+    if BOT_CHECK_MARK in text:
+        return BOT_CHECK_MESSAGE
+    return YT_DLP_OPTION_ADVICE.sub("", text)
+
+
+def _skip_token_helper(ydl_opts: dict[str, Any]) -> None:
+    """Tell yt-dlp to go on without PO tokens, so a slow helper can't stop it."""
+    extractor_args = ydl_opts.setdefault("extractor_args", {})
+    extractor_args["youtube"] = {
+        **extractor_args.get("youtube", {}),
+        "fetch_pot": ["never"],
+    }
 
 
 class NetworkEngine:
@@ -71,9 +99,13 @@ class NetworkEngine:
         )
 
     def install_pot_provider(self) -> dict[str, Any]:
-        """Install the bgutil POT provider plugin via pip."""
+        """Install the bgutil POT provider plugin via pip.
+
+        The plugin refuses a server of another major version, so both come
+        from POT_PROVIDER_VERSION.
+        """
         result = self._run_command(
-            [shutil.which("pip") or "pip", "install", "-U", POT_PROVIDER_PACKAGE],
+            [shutil.which("pip") or "pip", "install", "-U", POT_PROVIDER_REQUIREMENT],
             timeout=900,
         )
         return {
@@ -163,7 +195,12 @@ class NetworkEngine:
         """Peeks at the URL to see if it's a playlist and count items."""
         import yt_dlp
 
-        ydl_opts = {"quiet": True, "noplaylist": False, "extract_flat": True}
+        ydl_opts = {
+            "quiet": True,
+            "color": "never",
+            "noplaylist": False,
+            "extract_flat": True,
+        }
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             return ydl.extract_info(url, download=False)
 
@@ -171,11 +208,16 @@ class NetworkEngine:
         """Full info for a video, or a playlist with its items listed but not resolved.
 
         The YouTube token helper (bgutil POT provider) often needs longer than
-        its 15-second limit on its first start, so a timeout gets one retry.
+        its 15-second limit, so a timeout gets one retry without it.
         """
         import yt_dlp
 
-        ydl_opts = {"quiet": True, "no_warnings": True, "extract_flat": "in_playlist"}
+        ydl_opts: dict[str, Any] = {
+            "quiet": True,
+            "no_warnings": True,
+            "color": "never",
+            "extract_flat": "in_playlist",
+        }
         for attempt in range(POT_TIMEOUT_ATTEMPTS):
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 try:
@@ -183,9 +225,11 @@ class NetworkEngine:
                 except subprocess.TimeoutExpired as e:
                     if attempt + 1 == POT_TIMEOUT_ATTEMPTS:
                         raise RuntimeError(POT_TIMEOUT_MESSAGE) from e
+                    _skip_token_helper(ydl_opts)
                 except yt_dlp.utils.DownloadError as e:
-                    msg = str(e).replace("ERROR: ", "")
-                    raise RuntimeError(f"Couldn't read the link: {msg}") from e
+                    raise RuntimeError(
+                        f"Couldn't read the link: {_readable_error(e)}"
+                    ) from e
         return {}
 
     def get_quality_info(
@@ -314,6 +358,7 @@ class NetworkEngine:
         ydl_opts: dict[str, Any] = {
             "outtmpl": str(output_path / output_template(tags.sort_into, name_suffix)),
             "quiet": True,
+            "color": "never",
             "noprogress": True,
             "updatetime": False,
             "noplaylist": no_playlist,
@@ -342,14 +387,10 @@ class NetworkEngine:
             ydl_opts["writeautomaticsub"] = True
             ydl_opts["subtitleslangs"] = ["en", "all"]
 
+        # Without a choice, yt-dlp picks the clients that work today and asks the
+        # token helper only when one needs it.
         if player_client and player_client.lower() != "auto":
             ydl_opts["extractor_args"] = {"youtube": {"player_client": [player_client]}}
-        elif self.pot_provider_available() and (
-            "youtube.com" in url or "youtu.be" in url
-        ):
-            ydl_opts["extractor_args"] = {
-                "youtube": {"player_client": ["android"], "fetch_pot": "always"}
-            }
 
         post_processors = []
         if include_metadata:
@@ -385,22 +426,25 @@ class NetworkEngine:
                 }
             )
 
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            apply_tags, fix_id3v1 = postprocessors(tags)
-            ydl.add_post_processor(apply_tags, when="pre_process")
-            # After FFmpegMetadata and EmbedThumbnail, which run first.
-            ydl.add_post_processor(fix_id3v1, when="post_process")
-            try:
-                ydl.download([url])
-            except yt_dlp.utils.DownloadCancelled:
-                _remove_partial_files(partial_paths)
-                raise OperationCancelled("Download cancelled") from None
-            except subprocess.TimeoutExpired as e:
-                _remove_partial_files(partial_paths)
-                raise RuntimeError(POT_TIMEOUT_MESSAGE) from e
-            except yt_dlp.utils.DownloadError as e:
-                msg = str(e).replace("ERROR: ", "")
-                raise RuntimeError(f"Download failed: {msg}") from e
+        for attempt in range(POT_TIMEOUT_ATTEMPTS):
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                apply_tags, fix_id3v1 = postprocessors(tags)
+                ydl.add_post_processor(apply_tags, when="pre_process")
+                # After FFmpegMetadata and EmbedThumbnail, which run first.
+                ydl.add_post_processor(fix_id3v1, when="post_process")
+                try:
+                    ydl.download([url])
+                    break
+                except yt_dlp.utils.DownloadCancelled:
+                    _remove_partial_files(partial_paths)
+                    raise OperationCancelled("Download cancelled") from None
+                except subprocess.TimeoutExpired as e:
+                    _remove_partial_files(partial_paths)
+                    if attempt + 1 == POT_TIMEOUT_ATTEMPTS:
+                        raise RuntimeError(POT_TIMEOUT_MESSAGE) from e
+                    _skip_token_helper(ydl_opts)
+                except yt_dlp.utils.DownloadError as e:
+                    raise RuntimeError(f"Download failed: {_readable_error(e)}") from e
         return {
             "output_path": str(output_path),
             "files": [path for path in final_paths.values() if Path(path).is_file()],
