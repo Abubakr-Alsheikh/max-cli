@@ -6,9 +6,19 @@ import subprocess
 from pathlib import Path
 from typing import Any, Optional
 
-from max_cli.core.engines.ffmpeg_base import FFmpegEngine
+from max_cli.core.engines.ffmpeg_base import FFMPEG_ERROR_PREFIX, FFmpegEngine
 
 logger = logging.getLogger(__name__)
+
+# (video, audio) encoders for a container that can't hold H.264 and AAC, used
+# when the streams can't be copied into it.
+DEFAULT_REENCODE_CODECS = ("libx264", "aac")
+REENCODE_CODECS = {
+    ".webm": ("libvpx-vp9", "libopus"),
+    ".wmv": ("wmv2", "wmav2"),
+    ".mpg": ("mpeg2video", "mp2"),
+    ".avi": ("libx264", "libmp3lame"),
+}
 
 
 def resolve_concat_inputs(target: Path) -> list[Path]:
@@ -228,17 +238,23 @@ class VideoEngine(FFmpegEngine):
 
         try:
             self._run(cmd)
-        except subprocess.CalledProcessError:
-            # If copy fails (incompatible container), re-encode
+        except RuntimeError as e:
+            # FFmpeg says why when the container can't hold these streams. One
+            # ended by a cancel says nothing: don't start it again.
+            if not str(e).removeprefix(FFMPEG_ERROR_PREFIX).strip():
+                raise
+            video_codec, audio_codec = REENCODE_CODECS.get(
+                output_path.suffix.lower(), DEFAULT_REENCODE_CODECS
+            )
             cmd_reencode = [
                 str(self.ffmpeg_path),
                 "-y",
                 "-i",
                 str(input_path),
                 "-c:v",
-                "libx264",
+                video_codec,
                 "-c:a",
-                "aac",
+                audio_codec,
                 "-loglevel",
                 "error",
                 str(output_path),

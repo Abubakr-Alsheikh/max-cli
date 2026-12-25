@@ -23,6 +23,7 @@ from max_cli.core.presets import (
     SILENCE_PADDING_SECONDS,
     SILENCE_THRESHOLD_DB,
     VIDEO_CRF_BY_LEVEL,
+    VIDEO_FORMATS,
     VIDEO_TO_AUDIO_BITRATES,
 )
 
@@ -113,9 +114,10 @@ GROUP = Group(
                 _each_target((file_kinds.VIDEO,), "Input video file."),
                 Param(
                     "format",
-                    ParamKind.TEXT,
-                    "Target format (mp4, mkv, avi).",
+                    ParamKind.CHOICE,
+                    "Target format, such as mp4, mkv, mov or webm.",
                     default="mp4",
+                    choices=VIDEO_FORMATS,
                     cli=("--format", "-f"),
                 ),
             ),

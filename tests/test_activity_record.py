@@ -139,3 +139,45 @@ def test_an_entry_added_later_comes_first_on_the_same_timestamp(monkeypatch):
     newest, older = ActivityLog().get_entries(limit=2)
 
     assert (newest.category, older.category) == ("ai", "files")
+
+
+def test_a_password_never_reaches_the_log(dummy_pdf):
+    run_recorded(pdf.lock, target=dummy_pdf, password="hunter2")
+
+    assert _only_entry().details["args"]["password"] == "(hidden)"
+    assert "hunter2" not in ActivityLog.LOG_FILE.read_text(encoding="utf-8")
+
+
+def test_the_next_save_hides_a_password_an_older_max_logged():
+    import json
+
+    old = {
+        "id": "old",
+        "timestamp": "2026-10-01T10:00:00",
+        "category": "pdf",
+        "action": "lock",
+        "status": "success",
+        "details": {"args": {"target": "a.pdf", "password": "hunter2"}},
+    }
+    ActivityLog.LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+    ActivityLog.LOG_FILE.write_text(json.dumps([old]), encoding="utf-8")
+
+    ActivityLog().add_entry("pdf", "merge", "success")
+
+    saved = ActivityLog.LOG_FILE.read_text(encoding="utf-8")
+    assert "hunter2" not in saved and "a.pdf" in saved
+
+
+def test_every_secret_param_is_hidden_in_the_log():
+    from max_cli.common.activity_log import SECRET_ARGUMENTS
+    from max_cli.core.catalog import group_names, load_group
+    from max_cli.core.catalog.spec import ParamKind
+
+    secrets = {
+        param.name
+        for group in group_names()
+        for action in load_group(group).actions
+        for param in action.params
+        if param.kind == ParamKind.SECRET
+    }
+    assert secrets <= SECRET_ARGUMENTS

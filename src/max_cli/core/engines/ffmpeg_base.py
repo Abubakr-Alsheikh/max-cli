@@ -21,6 +21,8 @@ FILE_OPTION_SINCE = 7
 # File times can lag the clock by a timer tick (about 16 ms on Windows) or
 # more on FAT; an output this much older than the run still counts as its own.
 PARTIAL_SLACK_SECONDS = 2
+# What _run's RuntimeError starts with; FFmpeg's own message follows.
+FFMPEG_ERROR_PREFIX = "FFmpeg Error:"
 
 
 class FFmpegEngine:
@@ -75,7 +77,7 @@ class FFmpegEngine:
         except subprocess.CalledProcessError as e:
             _remove_partial(cmd[-1], started)
             error_msg = (e.stderr or b"").decode(errors="replace").strip()
-            raise RuntimeError(f"FFmpeg Error: {error_msg}") from e
+            raise RuntimeError(f"{FFMPEG_ERROR_PREFIX} {error_msg}") from e
 
     def _major_version(self) -> Optional[int]:
         """FFmpeg's major version ("ffmpeg version 7.0.2" is 7); None for a
