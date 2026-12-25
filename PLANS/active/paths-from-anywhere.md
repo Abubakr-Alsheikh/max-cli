@@ -2,7 +2,7 @@
 
 **Status:** In Progress
 **Priority:** P2
-**Updated:** 2026-10-04
+**Updated:** 2026-12-25
 
 ## Goal
 
@@ -24,6 +24,7 @@ You can point any command at any file or folder, in the CLI and in the dashboard
 - [ ] Audit every command for path handling (partly done: the batch actions and `catalog.runner.coerce_args` expand `~` and take absolute paths; `images` and the non-catalog commands haven't been audited): absolute and relative paths, `~`, quotes, spaces, Windows drive letters, and folders versus single files. Add tests for each case.
 - [ ] Shared path resolving in `common/` (expand `~`, resolve, validate, give a friendly "not found, did you mean ..." error), used by every command.
 - [x] Dashboard: a real file and folder picker with recent folders and pins (`widgets/path_picker.py`, PR #42).
+- [x] Quoted paths: every path field in the dashboard and `catalog.runner` take a path pasted with quotes around it (`common/typed_path.py`, 2026-12-25).
 - [ ] CLI: shell completion for paths (Typer's `--install-completion` exists), and remembering the last folder used per command where it helps.
 - [x] Agent: `agent/scope.PathScope` takes folders named in a request and the download folder, and `recent_activity` and `find_files` find recent files (`dashboard-first-ai-agent.md`).
 - [ ] Safety: destructive commands show the resolved absolute path in their confirmation.

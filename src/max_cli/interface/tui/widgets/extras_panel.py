@@ -167,9 +167,11 @@ class ExtrasPanel(Vertical):
     def _form(self, name: str) -> ActionForm:
         return self.query_one(f"#extras-{name}-card ActionForm", ActionForm)
 
-    def show_action(self, name: str) -> None:
+    def show_action(self, name: str, **values: Any) -> None:
         """Bring an action's card into view with its first field focused
-        (Ctrl+P)."""
+        (Ctrl+P), and any `values` filled in (Ctrl+Y)."""
+        for key, value in values.items():
+            self._form(name).set_value(key, value)
         card = self.query_one(f"#extras-{name}-card", Vertical)
         card.scroll_visible(animate=False)
         first = card.query(Input).first()
@@ -179,7 +181,6 @@ class ExtrasPanel(Vertical):
 
     @on(ActionForm.Finished)
     def _on_finished(self, event: ActionForm.Finished) -> None:
-        event.stop()
         result = event.result
         if not result.ok:
             return

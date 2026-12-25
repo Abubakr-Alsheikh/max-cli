@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
 from max_cli.common.exceptions import ProcessingError, ValidationError
+from max_cli.common.typed_path import typed_path
 from max_cli.core.catalog import get_action
 from max_cli.core.catalog.spec import (
     LIST_SEPARATOR,
@@ -44,7 +45,7 @@ def _coerce(action: Action, param: Param, value: Any) -> Any:
     kind = param.kind
     try:
         if kind in PATH_KINDS:
-            return Path(str(value)).expanduser()
+            return typed_path(str(value))
         if kind == ParamKind.INT:
             return int(value)
         if kind == ParamKind.FLOAT:

@@ -127,6 +127,7 @@ max ai chat
 | `max queue` | Watch and control background jobs | `max queue status` | [Queue](docs/commands/queue.md) |
 | `max tools` | QR code for a link, clipboard helpers | `max tools share http://192.168.1.20:8000` | [Tools](docs/commands/tools.md) |
 | `max config` | AI keys, defaults, FFmpeg | `max config setup` | [Config](docs/commands/config.md) |
+| `max skill` | Teach Claude Code, Codex and other AI agents to use Max | `max skill install` | [Skill](docs/commands/skill.md) |
 | `max dashboard` | The terminal dashboard (a bare `max` opens it too) | `max` | [Dashboard](docs/commands/dashboard.md) |
 | `max plugins` | List, inspect, enable and disable plugins | `max plugins list` | [Plugins](#plugins) |
 
@@ -199,7 +200,7 @@ Type `max` (or `max dashboard`). In a script or a pipe, a bare `max` prints the 
 | `0` | Extras | QR code for a link, save a clipboard image, copy a text file |
 | `,` | Settings | AI providers and models, defaults, safety, FFmpeg, page icons |
 
-Forms take a file, a folder or a pattern, with **subfolders** and **redo** checkboxes for batches. Queueable forms can send the work to the queue. Other keys: `Ctrl+P` finds any action by name, `J` opens the jobs window, `?` shows help, `Ctrl+B` folds the sidebar to icons, `q` quits.
+Forms take a file, a folder or a pattern, with **subfolders** and **redo** checkboxes for batches. Queueable forms can send the work to the queue. Other keys: `Ctrl+P` finds any action by name, `J` opens the jobs window, `?` shows help, `Ctrl+B` folds the sidebar to icons, `q` quits. In a form, `Ctrl+O` browses for a file, `Ctrl+R` runs, `Ctrl+T` queues and `Ctrl+C` clears the field you're in. Paths pasted with quotes around them (`Ctrl+Shift+C` in Explorer) work as they are.
 
 Each page shows as a neon code in its own colour (`02 DOWNLOAD`), the same colour Home's charts use for it. Run `max config setup-font` once for page icons: it installs a [Nerd Font](https://www.nerdfonts.com/) and sets it as Windows Terminal's font. See [Dashboard](docs/commands/dashboard.md).
 

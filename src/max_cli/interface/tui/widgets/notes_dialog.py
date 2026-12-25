@@ -13,6 +13,7 @@ from textual.widgets import Button, Input, Static
 
 from max_cli.common.exceptions import MaxError
 from max_cli.core.agent.memory import AgentMemory
+from max_cli.interface.tui.widgets.clearable_input import ClearableInput
 
 NOTE_ID_PREFIX = "note-"
 
@@ -80,7 +81,7 @@ class NotesDialog(ModalScreen[None]):
                 id="notes-help",
             )
             yield VerticalScroll(id="notes-list")
-            yield Input(placeholder="Add a note, then Enter", id="notes-new")
+            yield ClearableInput(placeholder="Add a note, then Enter", id="notes-new")
             with Horizontal(id="notes-buttons"):
                 yield Button("Close", id="notes-close")
 

@@ -35,6 +35,7 @@ from typing import Any, Optional
 
 from textual import on
 from textual.app import ComposeResult
+from textual.binding import Binding
 from textual.containers import Grid, Horizontal, Vertical
 from textual.content import Content
 from textual.events import Resize
@@ -52,6 +53,7 @@ from textual.widgets import (
     TabPane,
 )
 
+from max_cli.common.typed_path import typed_path, unquoted
 from max_cli.common.utils import format_size
 from max_cli.config import settings
 from max_cli.core.catalog import get_action
@@ -66,6 +68,7 @@ from max_cli.interface.tui.ui_prefs import (
 )
 from max_cli.interface.tui.widgets.action_form import ActionForm
 from max_cli.interface.tui.widgets.charts import Meter
+from max_cli.interface.tui.widgets.clearable_input import ClearableInput
 from max_cli.interface.tui.widgets.jobs_drawer import JobsDrawer
 from max_cli.interface.tui.workers import show_from_worker
 
@@ -636,6 +639,13 @@ class DownloadRow(Vertical):
 class DownloadPanel(Vertical):
     """The Download page."""
 
+    BINDINGS = [
+        Binding("ctrl+r", "run_form", "Download"),
+        Binding("ctrl+t", "queue_form", "Queue"),
+        Binding("ctrl+o", "browse", "Save to"),
+        Binding("ctrl+g", "open_folder", "Open folder"),
+    ]
+
     class RunningChanged(Message):
         """How many downloads run now; the sidebar shows it as a badge."""
 
@@ -901,14 +911,14 @@ class DownloadPanel(Vertical):
 
         with Vertical(id="dl-link-card", classes="card"):
             with Horizontal(id="dl-link-row"):
-                yield Input(
+                yield ClearableInput(
                     placeholder="Paste a YouTube link, or several (Ctrl+V)",
                     id="dl-url",
                 )
                 yield Button("Check", id="btn-check")
             with Horizontal(id="dl-folder-row"):
                 yield Label("Save to", classes="field-name")
-                yield Input(value=str(download_folder()), id="dl-output")
+                yield ClearableInput(value=str(download_folder()), id="dl-output")
                 yield Button("Change...", id="btn-browse-output")
             yield Static("", id="dl-duplicate")
 
@@ -928,7 +938,7 @@ class DownloadPanel(Vertical):
                     with Horizontal(id="dl-playlist-actions"):
                         yield Button("Select all", id="btn-pl-all")
                         yield Button("Select none", id="btn-pl-none")
-                        yield Input(
+                        yield ClearableInput(
                             placeholder="Items: 10 or 5-20",
                             id="dl-pl-items",
                             tooltip=ITEMS_HELP,
@@ -941,7 +951,7 @@ class DownloadPanel(Vertical):
                     with Horizontal(id="dl-part-times"):
                         with Vertical(classes="part-field"):
                             yield Label("FROM", classes="field-caption")
-                            yield Input(
+                            yield ClearableInput(
                                 placeholder="0:00",
                                 id="dl-part-start",
                                 restrict=r"[0-9:.]*",
@@ -949,7 +959,7 @@ class DownloadPanel(Vertical):
                             )
                         with Vertical(classes="part-field"):
                             yield Label("TO", classes="field-caption")
-                            yield Input(
+                            yield ClearableInput(
                                 placeholder="the end",
                                 id="dl-part-end",
                                 restrict=r"[0-9:.]*",
@@ -1011,7 +1021,7 @@ class DownloadPanel(Vertical):
                         yield Button("Clear finished", id="btn-clear-finished")
                 with TabPane("History", id="tab-history"):
                     with Horizontal(id="dl-history-bar"):
-                        yield Input(
+                        yield ClearableInput(
                             placeholder="Filter by title or site",
                             id="dl-history-filter",
                         )
@@ -1533,7 +1543,7 @@ class DownloadPanel(Vertical):
             "no_playlist": not whole,
             "strip_playlist": not whole,
         }
-        output = self.query_one("#dl-output", Input).value.strip()
+        output = self._typed_folder()
         if output:
             values["output"] = output
         values.update(self._chosen_choice().values)
@@ -1629,12 +1639,25 @@ class DownloadPanel(Vertical):
             return None
         return all_values
 
+    # press() does nothing while the button is off.
+    def action_run_form(self) -> None:
+        self.query_one("#btn-download", Button).press()
+
+    def action_queue_form(self) -> None:
+        self.query_one("#btn-queue", Button).press()
+
+    def action_browse(self) -> None:
+        self._on_browse()
+
+    def action_open_folder(self) -> None:
+        self._on_open_downloads()
+
     @on(Button.Pressed, "#btn-download")
     def _on_download(self) -> None:
         all_values = self._validated()
         if all_values is None:
             return
-        folder = self.query_one("#dl-output", Input).value.strip()
+        folder = self._typed_folder()
         if folder:
             save_pref(DOWNLOAD_FOLDER_PREF, folder)
         self._remember_tag_choices()
@@ -1847,16 +1870,21 @@ class DownloadPanel(Vertical):
     def _open_folder(folder: Any) -> None:
         from max_cli.common.utils import open_in_file_manager
 
-        open_in_file_manager(Path(folder).expanduser() if folder else download_folder())
+        open_in_file_manager(typed_path(str(folder)) if folder else download_folder())
 
     # --- folder -----------------------------------------------------------
+
+    def _typed_folder(self) -> str:
+        """The Save to folder, without the quotes a pasted path can have."""
+        return unquoted(self.query_one("#dl-output", Input).value)
 
     @on(Button.Pressed, "#btn-browse-output")
     def _on_browse(self) -> None:
         from max_cli.interface.tui.widgets.path_picker import PathPicker, PickMode
 
         folder_input = self.query_one("#dl-output", Input)
-        start = Path(folder_input.value) if folder_input.value.strip() else None
+        typed = self._typed_folder()
+        start = typed_path(typed) if typed else None
 
         def _picked(path: Optional[Path]) -> None:
             if path is not None:
@@ -2130,7 +2158,7 @@ class DownloadPanel(Vertical):
 
     @on(Button.Pressed, "#btn-open-downloads")
     def _on_open_downloads(self) -> None:
-        self._open_folder(self.query_one("#dl-output", Input).value.strip())
+        self._open_folder(self._typed_folder())
 
     @on(Button.Pressed, "#btn-goto-queue, #btn-goto-config")
     def _on_goto(self, event: Button.Pressed) -> None:

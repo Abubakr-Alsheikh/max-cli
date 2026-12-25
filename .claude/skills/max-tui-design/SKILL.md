@@ -124,7 +124,7 @@ Separate facts on one line with `  ·  `. Label cards and headings in UPPERCASE;
 
 ## Smoothness rules (these caused real flicker)
 
-On Windows, Textual can't make the terminal draw a frame all at once, so every repaint risks a half-drawn screen. Fewer, smaller repaints:
+`interface/tui/sync_output.py` makes Windows Terminal draw each frame all at once (Textual asks for that only on Linux). The old console window and some other terminals can't, so there every repaint still risks a half-drawn screen. Fewer, smaller repaints:
 
 1. A page's timed refresh runs inside `with self.app.batch_update():`, one repaint for everything.
 2. Update a widget only when its value changed. Keep the last value and compare (`Tile.show`, `set_data` in `charts.py`).

@@ -25,6 +25,7 @@ from textual.timer import Timer
 from textual.widgets import Button, Checkbox, Collapsible, Input, Markdown, Static
 
 from max_cli.interface.tui.messages import OpenPage
+from max_cli.interface.tui.widgets.clearable_input import ClearableInput
 from max_cli.interface.tui.widgets.sidebar import SECTION_KEYS
 
 if TYPE_CHECKING:
@@ -539,7 +540,7 @@ class AIPanel(Vertical):
                                 example, id=f"ai-example-{index}", classes="ai-example"
                             )
             with Horizontal(id="ai-input-row"):
-                yield Input(
+                yield ClearableInput(
                     placeholder="Say what you want done, e.g. compress the videos here",
                     id="ai-input",
                 )
@@ -738,10 +739,20 @@ class AIPanel(Vertical):
     def _on_stop(self, event: Button.Pressed) -> None:
         """Stop the request after its current step."""
         event.stop()
-        if self._agent is not None and self._busy:
-            self._agent.stop()
-            event.button.disabled = True
-            event.button.label = "Stopping"
+        self.stop_request()
+
+    def stop_request(self) -> bool:
+        """Stop the running request. False when there is none."""
+        if self._agent is None or not self._busy:
+            return False
+        self._agent.stop()
+        button = self.query_one("#ai-stop", Button)
+        button.disabled = True
+        button.label = "Stopping"
+        return True
+
+    def focus_input(self) -> None:
+        self.query_one("#ai-input", Input).focus()
 
     @on(Button.Pressed, "#ai-notes")
     def _on_notes(self, event: Button.Pressed) -> None:

@@ -132,6 +132,8 @@ When you pick a video, an audio file, an image or a PDF on a page that isn't mad
 
 ## Browse
 
+You can also paste a path. Quotes around it are fine, so a path copied in Windows Explorer with `Ctrl+Shift+C` (Copy as path) works as it is, in every path field.
+
 Every Browse button opens the same window. It starts in the folder of the path already in the field, or where you picked from last time.
 
 - **Places** on the left: Home, Desktop, Documents, Downloads, Pictures, Videos and Music (the ones you have), **Max downloads** (the folder the Download page saves into), your pinned folders, folders you picked from lately, and the drives.
@@ -235,11 +237,29 @@ The dashboard uses its own dark theme, `max-cyber`. Press `Ctrl+P` and search "t
 | `?` | Show every shortcut |
 | `J` | Show or hide the Jobs window |
 | `Ctrl+P` | Find any action or page by name; themes |
+| `Ctrl+L` | Ask the AI: opens its page with the cursor in the field |
+| `Ctrl+Y` | Fill in the last action you ran again. Nothing runs until you press Run; passwords stay empty |
+| `Ctrl+G` | Open the folder of the last result |
 | `q` | Quit |
 | `r` | Refresh the pages |
 | `Ctrl+B` | Collapse or expand the sidebar |
 | `Tab` / `Shift+Tab` | Move between buttons and fields |
 | `Enter` | Press the focused button |
+
+On a tool page, also while you type in a field:
+
+| Key | Action |
+|-----|--------|
+| `Ctrl+O` | Browse for the file, or for the path field you're in |
+| `Ctrl+N` | Next action on the page |
+| `Ctrl+R` | Run |
+| `Ctrl+T` | Add to the queue |
+| `Ctrl+C` | Copy the selected text; with nothing selected, clear the field |
+| `Ctrl+Z` | Bring back the text you just cleared |
+
+The Download page has the same keys: `Ctrl+R` downloads, `Ctrl+T` queues, `Ctrl+O` picks the folder to save in and `Ctrl+G` opens it.
+
+A field you reach with `Tab` has its text selected, so press `Ctrl+C` twice there: once to copy, once to clear. On the AI page, `Ctrl+C` in an empty field stops the running request. It never quits the dashboard; `q` or `Ctrl+Q` does.
 
 Number keys and `q` type into a text field when one has focus. Press `Esc` first to leave the field.
 

@@ -150,6 +150,26 @@ async def test_a_picked_file_is_described_and_fills_every_form(dummy_video, tmp_
 
 
 @pytest.mark.asyncio
+async def test_a_path_pasted_with_quotes_works(dummy_video):
+    """Explorer's Ctrl+Shift+C copies the path inside double quotes."""
+    facts = MediaFacts(path=dummy_video, size_bytes=10, duration=5, video_codec="h264")
+    app = VideoApp()
+    with patch(DESCRIBE, return_value=facts) as describe:
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            app.query_one("#tool-file", Input).value = f'"{dummy_video}"'
+            app.query_one("#tool-file", Input).focus()
+            await pilot.press("enter")
+            await _settle(app, pilot)
+            target = _target(app)
+            facts_text = _facts(app)
+
+    describe.assert_called_with(Path(str(dummy_video)))
+    assert target == str(dummy_video)
+    assert facts_text.startswith("test.mp4")
+
+
+@pytest.mark.asyncio
 async def test_run_uses_the_picked_file(dummy_video):
     result = ActionResult(True, "Video saved: out.mp4", [])
     app = VideoApp()

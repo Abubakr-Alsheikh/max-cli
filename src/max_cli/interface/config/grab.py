@@ -6,6 +6,7 @@ from rich.prompt import Confirm, Prompt
 
 from max_cli.common.atomic import atomic_write_text
 from max_cli.common.logger import console, log_error, log_success
+from max_cli.common.typed_path import unquoted
 from max_cli.config import settings
 
 app = typer.Typer()
@@ -51,7 +52,7 @@ def configure_grab():
         "Default download folder?",
         default=str(settings.GRAB_DEFAULT_PATH),
     )
-    current_data["GRAB_DEFAULT_PATH"] = default_path
+    current_data["GRAB_DEFAULT_PATH"] = unquoted(default_path)
 
     try:
         lines = []

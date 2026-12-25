@@ -1,21 +1,25 @@
 import time
 from datetime import datetime
-from typing import Optional
+from pathlib import Path
+from typing import Any, Optional
 
 from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Container, Horizontal
 from textual.css.query import NoMatches
+from textual.driver import Driver
 from textual.notifications import SeverityLevel
 from textual.widget import Widget
 from textual.widgets import Footer
 
 from max_cli.interface.tui.commands import GROUP_PAGES, ActionCommands
 from max_cli.interface.tui.messages import AskAI, OpenFile, OpenPage
+from max_cli.interface.tui.sync_output import with_synchronized_output
 from max_cli.interface.tui.theme import MAX_CYBER, THEME_NAME
 from max_cli.interface.tui.tool_pages import TOOL_PAGES
 from max_cli.interface.tui.ui_prefs import load_prefs, save_pref
+from max_cli.interface.tui.widgets.action_form import ActionForm
 from max_cli.interface.tui.widgets.activity_panel import ActivityPanel
 from max_cli.interface.tui.widgets.ai_panel import AIPanel
 from max_cli.interface.tui.widgets.download_panel import DownloadPanel
@@ -77,8 +81,21 @@ GLOBAL_KEYS = [
     ("Ctrl+B", "Collapse or expand the sidebar"),
     ("Ctrl+P", "Find any action or page by name; themes"),
     ("r", "Refresh this page"),
+    ("Ctrl+L", "Ask the AI"),
+    ("Ctrl+Y", "Fill in the last action again, without running it"),
+    ("Ctrl+G", "Open the folder of the last result"),
     ("?", "This help"),
     ("q", "Quit"),
+]
+
+# They work while you type in a field.
+FORM_KEYS = [
+    ("Ctrl+O", "Browse for the file"),
+    ("Ctrl+N", "Next action on the page"),
+    ("Ctrl+R", "Run"),
+    ("Ctrl+T", "Add to the queue"),
+    ("Ctrl+C", "Copy the selected text, else clear the field"),
+    ("Ctrl+Z", "Bring back the cleared text"),
 ]
 
 
@@ -109,6 +126,16 @@ class MaxDashboardApp(App):
         Binding("escape", "focus_sidebar", "Sidebar", show=False),
         Binding("alt+left", "previous_page", "Back", show=False),
         ("j", "toggle_jobs", "Jobs"),
+        Binding("ctrl+c", "stop_or_hint", show=False, system=True),
+        Binding("ctrl+l", "ask", "Ask the AI", show=False),
+        Binding("ctrl+y", "refill_last", "Last action again", show=False),
+        Binding("ctrl+g", "open_result", "Open the result's folder", show=False),
+        # A form or page handles these itself when it has the focus. Here they
+        # work from the sidebar too: after a number key the focus stays there.
+        Binding("ctrl+r", "on_page('run_form')", "Run", show=False),
+        Binding("ctrl+t", "on_page('queue_form')", "Queue", show=False),
+        Binding("ctrl+o", "on_page('browse')", "Browse", show=False),
+        Binding("ctrl+n", "on_page('next_action')", "Next action", show=False),
         # Number keys (and "," for Settings) jump to pages. Typing in an
         # input still types them: the focused input handles the key first.
         *(
@@ -237,6 +264,9 @@ class MaxDashboardApp(App):
         saved = load_prefs().get(PREF_THEME)
         self.theme = saved if saved in self.available_themes else THEME_NAME
 
+    def get_driver_class(self) -> type[Driver]:
+        return with_synchronized_output(super().get_driver_class())
+
     def on_mount(self) -> None:
         prefs = load_prefs()
         # Ctrl+P can switch themes; remember the choice.
@@ -248,6 +278,9 @@ class MaxDashboardApp(App):
         # leaves the list has ended, and gets a notice (_announce_ended_jobs).
         self._watched_jobs: set[str] = set()
         self._current = ""
+        # The last form that ran, for Ctrl+Y, and what it made, for Ctrl+G.
+        self._last_form: Optional[tuple[str, dict[str, Any]]] = None
+        self._last_result: Optional[Path] = None
         # The sidebar starts open, then stays as you last left it.
         self._user_compact = not prefs.get(PREF_SIDEBAR_OPEN, True)
         # Failures that happen from now on get a badge on History.
@@ -343,16 +376,64 @@ class MaxDashboardApp(App):
     def action_goto(self, section_id: str) -> None:
         self.navigate(section_id)
 
-    def open_action(self, action_id: str) -> None:
-        """Show an action on its page, its form ready to fill (Ctrl+P)."""
+    def open_action(
+        self, action_id: str, values: Optional[dict[str, Any]] = None
+    ) -> None:
+        """Show an action on its page, its form ready to fill (Ctrl+P) or
+        filled with `values` (Ctrl+Y)."""
         group, _, name = action_id.partition(".")
         page_id = GROUP_PAGES[group]
         self.navigate(page_id)
         page = self.query_one(f"#{page_id}-panel")
         if isinstance(page, ToolPage):
-            page.show_action(name, focus=True)
+            page.show_action(name, focus=True, **(values or {}))
         elif isinstance(page, ExtrasPanel):
-            page.show_action(name)
+            page.show_action(name, **(values or {}))
+
+    # --- work keys -----------------------------------------------------------
+
+    def on_action_form_submitted(self, message: ActionForm.Submitted) -> None:
+        self._last_form = (message.action.id, message.values)
+
+    def on_action_form_finished(self, message: ActionForm.Finished) -> None:
+        if message.result.output_files:
+            self._last_result = message.result.output_files[0]
+
+    async def action_on_page(self, action: str) -> None:
+        """Run a page's own action, wherever the focus is."""
+        page = self.query_one(f"#{self._current}-panel")
+        if hasattr(page, f"action_{action}"):
+            await self.run_action(action, page)
+
+    def action_refill_last(self) -> None:
+        if self._last_form is None:
+            self.notify("Nothing to fill in yet: run an action first.")
+            return
+        action_id, values = self._last_form
+        self.open_action(
+            action_id, {k: v for k, v in values.items() if v not in (None, "")}
+        )
+
+    def action_open_result(self) -> None:
+        from max_cli.common.utils import open_in_file_manager
+
+        if self._current == "download":
+            self.query_one(DownloadPanel).action_open_folder()
+            return
+        if self._last_result is None or not self._last_result.parent.is_dir():
+            self.notify("No result to open yet: run an action first.")
+            return
+        open_in_file_manager(self._last_result)
+
+    def action_ask(self) -> None:
+        self.navigate("ai")
+        self.query_one(AIPanel).focus_input()
+
+    def action_stop_or_hint(self) -> None:
+        """Ctrl+C with nothing to copy or clear: stop the AI request on its
+        page, else say which key quits."""
+        if self._current != "ai" or not self.query_one(AIPanel).stop_request():
+            self.action_help_quit()
 
     def action_previous_page(self) -> None:
         if self._back:
@@ -373,6 +454,7 @@ class MaxDashboardApp(App):
         rows: list[tuple[str, str]] = [("", "Pages")]
         rows += [(SECTION_KEYS[sid], label) for sid, _icon, label in SECTIONS]
         rows += [("", "Everywhere"), *GLOBAL_KEYS]
+        rows += [("", "In a form"), *FORM_KEYS]
         self.push_screen(HelpScreen(rows))
 
     def _narrow(self) -> bool:

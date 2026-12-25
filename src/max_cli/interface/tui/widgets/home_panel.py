@@ -39,6 +39,7 @@ from max_cli.interface.tui.widgets.charts import (
     Spark,
     StackChart,
 )
+from max_cli.interface.tui.widgets.clearable_input import ClearableInput
 from max_cli.interface.tui.widgets.page_icons import (
     page_bar,
     page_code,
@@ -500,7 +501,7 @@ class HomePanel(Vertical):
             yield Static(self._status(), id="home-status")
         with Horizontal(id="home-ask", classes="home-card"):
             yield Static("›", id="home-ask-mark")
-            yield Input(placeholder=self._ask_hint(), id="home-ask-input")
+            yield ClearableInput(placeholder=self._ask_hint(), id="home-ask-input")
         with Vertical(id="home-launch-card", classes="home-card"):
             with Grid(id="home-launch-grid"):
                 for section_id, name, purpose in LAUNCHPAD:

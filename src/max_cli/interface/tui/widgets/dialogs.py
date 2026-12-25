@@ -11,6 +11,8 @@ from textual.content import Content
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Static
 
+from max_cli.interface.tui.widgets.clearable_input import ClearableInput
+
 
 class ConfirmDialog(ModalScreen[bool]):
     """Ask before an action moves, overwrites or deletes files. Returns True on yes."""
@@ -116,7 +118,7 @@ class QuestionDialog(ModalScreen[Optional[str]]):
                         yield Button(
                             Content(option), id=f"option-{number}", classes="option"
                         )
-            yield Input(
+            yield ClearableInput(
                 placeholder=(
                     "Or say what to change, then Enter"
                     if self._plan

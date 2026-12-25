@@ -43,8 +43,10 @@ from textual.widgets.data_table import RowDoesNotExist
 from textual.widgets.option_list import Option
 
 from max_cli.common.file_kinds import AUDIO, IMAGE, KIND_SUFFIXES, PDF, VIDEO, kind_of
+from max_cli.common.typed_path import typed_path, unquoted
 from max_cli.common.utils import format_size
 from max_cli.interface.tui.ui_prefs import download_folder, load_prefs, save_pref
+from max_cli.interface.tui.widgets.clearable_input import ClearableInput
 from max_cli.interface.tui.workers import show_from_worker
 
 PREF_LAST_FOLDER = "picker_last_folder"
@@ -374,7 +376,7 @@ class PathPicker(ModalScreen[Optional[Path]]):
             with Horizontal(id="picker-bar"):
                 yield Button("<", id="picker-back", tooltip="Back (Alt+Left)")
                 yield Button("^", id="picker-up", tooltip="Up a folder (Backspace)")
-                yield Input(
+                yield ClearableInput(
                     value=str(self._folder),
                     placeholder="Type or paste a path, then press Enter",
                     id="picker-path",
@@ -384,7 +386,7 @@ class PathPicker(ModalScreen[Optional[Path]]):
                     places_card.border_title = "PLACES"
                     yield OptionList(id="picker-places-list")
                 with Vertical(classes="picker-card", id="picker-files"):
-                    yield Input(
+                    yield ClearableInput(
                         placeholder="Filter this folder (Ctrl+F)", id="picker-filter"
                     )
                     yield DataTable(
@@ -403,7 +405,7 @@ class PathPicker(ModalScreen[Optional[Path]]):
             if self._mode == PickMode.SAVE:
                 with Horizontal(id="picker-name-row"):
                     yield Label("File name")
-                    yield Input(value=self._save_name, id="picker-name")
+                    yield ClearableInput(value=self._save_name, id="picker-name")
             with Horizontal(id="picker-buttons"):
                 if self._mode == PickMode.FILE:
                     yield Button("Use this folder", id="picker-use-folder")
@@ -679,10 +681,10 @@ class PathPicker(ModalScreen[Optional[Path]]):
 
     @on(Input.Submitted, "#picker-path")
     def _on_path(self) -> None:
-        text = self.query_one("#picker-path", Input).value.strip()
+        text = unquoted(self.query_one("#picker-path", Input).value)
         if not text:
             return
-        path = Path(text).expanduser()
+        path = typed_path(text)
         if path.is_dir():
             self._open(path)
             self.query_one("#picker-table", DataTable).focus()
@@ -738,14 +740,14 @@ class PathPicker(ModalScreen[Optional[Path]]):
             self._choose(self._folder)
             return
         if self._mode == PickMode.SAVE:
-            name = self.query_one("#picker-name", Input).value.strip()
+            name = unquoted(self.query_one("#picker-name", Input).value)
             if not name:
                 self._set_status(Content.styled("Type a file name first.", "$error"))
                 self.query_one("#picker-name", Input).focus()
                 return
             self._choose(self._folder / name)
             return
-        typed = Path(self.query_one("#picker-path", Input).value.strip()).expanduser()
+        typed = typed_path(self.query_one("#picker-path", Input).value)
         highlighted = self._highlighted()
         if typed.is_file():
             self._choose(typed)

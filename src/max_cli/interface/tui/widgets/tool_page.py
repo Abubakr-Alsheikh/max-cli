@@ -19,6 +19,7 @@ from typing import Any, Callable, Optional
 
 from textual import on
 from textual.app import ComposeResult
+from textual.binding import Binding
 from textual.containers import Grid, Horizontal, Vertical
 from textual.content import Content
 from textual.css.query import NoMatches
@@ -26,10 +27,12 @@ from textual.timer import Timer
 from textual.widgets import Button, Input, Label, Static
 
 from max_cli.common.file_kinds import kind_of
+from max_cli.common.typed_path import typed_path, unquoted
 from max_cli.core.catalog import get_action
 from max_cli.core.catalog.spec import Action, ParamKind
 from max_cli.interface.tui.messages import OpenFile
 from max_cli.interface.tui.widgets.action_form import ActionForm
+from max_cli.interface.tui.widgets.clearable_input import ClearableInput
 from max_cli.interface.tui.widgets.sidebar import SECTION_KEYS, SECTIONS
 from max_cli.interface.tui.workers import show_from_worker
 
@@ -87,6 +90,13 @@ def file_param(action: Action) -> Optional[str]:
 
 class ToolPage(Vertical):
     """A command group's page, set up by a ToolPageSpec."""
+
+    BINDINGS = [
+        Binding("ctrl+o", "browse", "Browse"),
+        Binding("ctrl+n", "next_action", "Next action"),
+        Binding("ctrl+r", "run_form", "Run"),
+        Binding("ctrl+t", "queue_form", "Queue"),
+    ]
 
     DEFAULT_CSS = """
     ToolPage .tool-header {
@@ -194,7 +204,7 @@ class ToolPage(Vertical):
         with Vertical(classes="tool-card tool-file-card") as file_card:
             file_card.border_title = spec.file_title
             with Horizontal(classes="tool-file-row"):
-                yield Input(placeholder=spec.file_prompt, id="tool-file")
+                yield ClearableInput(placeholder=spec.file_prompt, id="tool-file")
                 yield Button("Browse...", id="tool-browse")
             yield Static(
                 Content.styled(
@@ -251,6 +261,25 @@ class ToolPage(Vertical):
             if grid.styles.grid_size_columns != columns:
                 grid.styles.grid_size_columns = columns
 
+    # --- keys ---------------------------------------------------------------
+
+    def action_run_form(self) -> None:
+        if self._form is not None and self._form.is_mounted:
+            self._form.action_run_form()
+
+    def action_queue_form(self) -> None:
+        if self._form is not None and self._form.is_mounted:
+            self._form.action_queue_form()
+
+    def action_browse(self) -> None:
+        self._on_browse()
+
+    def action_next_action(self) -> None:
+        """The next action in the page's order, back to the first at the end."""
+        names = [name for section in self.spec.sections for name in section.actions]
+        current = names.index(self._action.name) if self._action else -1
+        self.show_action(names[(current + 1) % len(names)], focus=True)
+
     # --- actions ------------------------------------------------------------
 
     @property
@@ -304,12 +333,12 @@ class ToolPage(Vertical):
 
     def _prefill(self) -> None:
         """Fill the form's empty fields from the picked file, in a thread."""
-        path = self.query_one("#tool-file", Input).value.strip()
+        path = self._typed_file()
         form, action = self._form, self._action
         if self.spec.prefill is None or not path or form is None or action is None:
             return
         prefill = self.spec.prefill
-        picked = Path(path).expanduser()
+        picked = typed_path(path)
 
         def _read() -> None:
             values = prefill(action.name, picked)
@@ -324,7 +353,7 @@ class ToolPage(Vertical):
         """Fill only fields still empty: a value typed meanwhile stays."""
         if form is not self._form or not form.is_mounted:
             return
-        if path != self.query_one("#tool-file", Input).value.strip():
+        if path != self._typed_file():
             return  # another file was picked meanwhile
         typed = form.values()
         for name, value in values.items():
@@ -342,7 +371,7 @@ class ToolPage(Vertical):
 
     def _fill_file(self) -> None:
         """Put the picked path into the form's input field."""
-        path = self.query_one("#tool-file", Input).value.strip()
+        path = self._typed_file()
         action = self._action
         field = (
             file_param(action)
@@ -351,7 +380,7 @@ class ToolPage(Vertical):
         )
         if not path or field is None or self._form is None or action is None:
             return
-        picked = Path(path).expanduser()
+        picked = typed_path(path)
         if action.param(field).kind == ParamKind.FOLDER and picked.is_file():
             path = str(picked.parent)  # a folder action works on the file's folder
         if self._form.is_mounted:
@@ -362,6 +391,10 @@ class ToolPage(Vertical):
 
     # --- file ---------------------------------------------------------------
 
+    def _typed_file(self) -> str:
+        """The FILE box's path, without the quotes a pasted one can have."""
+        return unquoted(self.query_one("#tool-file", Input).value)
+
     @on(Input.Changed, "#tool-file")
     def _on_file_changed(self) -> None:
         self._fill_file()
@@ -371,7 +404,7 @@ class ToolPage(Vertical):
 
     @on(Input.Submitted, "#tool-file")
     def _describe(self) -> None:
-        path = self.query_one("#tool-file", Input).value.strip()
+        path = self._typed_file()
         if not path or path == self._described:
             return
         self._described = path
@@ -388,7 +421,7 @@ class ToolPage(Vertical):
     def _describe_in_thread(self, path: str) -> None:
         from max_cli.common.exceptions import MaxError
 
-        picked = Path(path).expanduser()
+        picked = typed_path(path)
         kind = ""
         try:
             facts = self.spec.describe(picked)
@@ -398,7 +431,7 @@ class ToolPage(Vertical):
         show_from_worker(self, self._show_facts, path, facts, kind)
 
     def _show_facts(self, path: str, facts: Content, kind: str = "") -> None:
-        if path == self.query_one("#tool-file", Input).value.strip():
+        if path == self._typed_file():
             self._set_facts(facts)
             self._offer_page(self._page_for(kind))
 
@@ -424,9 +457,9 @@ class ToolPage(Vertical):
     @on(Button.Pressed, "#tool-open-page")
     def _on_open_page(self, event: Button.Pressed) -> None:
         event.stop()
-        path = self.query_one("#tool-file", Input).value.strip()
+        path = self._typed_file()
         if path and self._offered_page:
-            self.post_message(OpenFile(self._offered_page, Path(path).expanduser()))
+            self.post_message(OpenFile(self._offered_page, typed_path(path)))
 
     def _set_facts(self, facts: Content) -> None:
         self.query_one("#tool-facts", Static).update(facts)
@@ -436,7 +469,8 @@ class ToolPage(Vertical):
         from max_cli.interface.tui.widgets.path_picker import PathPicker
 
         box = self.query_one("#tool-file", Input)
-        start = Path(box.value.strip()) if box.value.strip() else None
+        typed = self._typed_file()
+        start = typed_path(typed) if typed else None
 
         def _picked(path: Optional[Path]) -> None:
             if path is not None:
