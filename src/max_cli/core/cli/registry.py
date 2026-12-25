@@ -50,6 +50,9 @@ _GROUPS = {
     "dashboard": LazyGroupSpec(
         "max_cli.interface.tui.dashboard", "Launch the interactive TUI dashboard."
     ),
+    "skill": LazyGroupSpec(
+        "max_cli.interface.cli_skill", "Teach other AI agents to use Max."
+    ),
     "doctor": LazyGroupSpec(
         "max_cli.interface.cli_doctor", "Check Max's setup and say how to fix it."
     ),

@@ -67,6 +67,10 @@ tui = []
 [project.scripts]
 max = "max_cli.main:main"
 
+# `max skill install` copies this file; setuptools ships only .py by default.
+[tool.setuptools.package-data]
+max_cli = ["skills/*/SKILL.md"]
+
 [tool.ruff]
 line-length = 88
 target-version = "py39"
