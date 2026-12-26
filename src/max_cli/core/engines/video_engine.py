@@ -10,6 +10,8 @@ from max_cli.core.engines.ffmpeg_base import FFMPEG_ERROR_PREFIX, FFmpegEngine
 
 logger = logging.getLogger(__name__)
 
+MOTION_FILE = "motion.trf"  # stabilize's notes, in a temporary folder
+
 # (video, audio) encoders for a container that can't hold H.264 and AAC, used
 # when the streams can't be copied into it.
 DEFAULT_REENCODE_CODECS = ("libx264", "aac")
@@ -546,43 +548,24 @@ class VideoEngine(FFmpegEngine):
         self._run(cmd)
 
     def stabilize_video(self, input_path: Path, output_path: Path) -> None:
-        """
-        Stabilize shaky video using vidstab filter.
-        Two-pass process for best results.
-        """
-        temp_trf = input_path.parent / f"{input_path.stem}_stabilize.trf"
+        """Smooth shaky footage in two passes: the first writes down how the
+        camera moved, the second moves the picture against it."""
+        import tempfile
 
-        try:
-            cmd1 = [
-                str(self.ffmpeg_path),
-                "-y",
-                "-i",
-                str(input_path),
-                "-vf",
-                "vidstabdetect=shakiness=5:accuracy=15",
-                "-f",
-                "null",
-                "-",
-            ]
-            self._run(cmd1)
-
-            cmd2 = [
-                str(self.ffmpeg_path),
-                "-y",
-                "-i",
-                str(input_path),
-                "-vf",
-                f"vidstabtransform=input={temp_trf}:smoothing=10:optalgo=gauss:maxshift=50:maxangle=0.1:crop=black:zoom=0:interpol=linear",
-                "-c:a",
-                "copy",
-                "-loglevel",
-                "error",
-                str(output_path),
-            ]
-            self._run(cmd2)
-        finally:
-            if temp_trf.exists():
-                temp_trf.unlink()
+        read = [str(self.ffmpeg_path), "-y", "-i", str(input_path.absolute())]
+        with tempfile.TemporaryDirectory(prefix="max-stabilize-") as name:
+            folder = Path(name)
+            detect = f"vidstabdetect=shakiness=5:accuracy=15:result={MOTION_FILE}"
+            self._run([*read, "-vf", detect, "-f", "null", "-"], folder)
+            transform = (
+                f"vidstabtransform=input={MOTION_FILE}:smoothing=10:optalgo=gauss"
+                ":maxshift=50:maxangle=0.1:crop=black:zoom=0:interpol=linear"
+            )
+            self._run(
+                [*read, "-vf", transform, "-c:a", "copy", "-loglevel", "error"]
+                + [str(output_path.absolute())],
+                folder,
+            )
 
     def screen_record(
         self,

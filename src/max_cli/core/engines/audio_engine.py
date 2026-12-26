@@ -277,6 +277,7 @@ class AudioEngine(FFmpegEngine):
                 f"Invalid mode '{mode}'. Must be one of: {', '.join(sorted(valid_modes))}"
             )
 
+        folder: Optional[Path] = None  # where FFmpeg runs
         if mode == "auto":
             strength_map = {
                 "mild": "0.0001:0.016:0.016",
@@ -294,11 +295,11 @@ class AudioEngine(FFmpegEngine):
         elif mode == "hum":
             af_filter = f"highpass=f={hum_cutoff}"
         elif mode == "speech":
+            # FFmpeg runs in the model's folder: a Windows path doesn't fit
+            # in a filter, and without its drive letter it fails from D:.
             model_path = self._resolve_rnn_model()
-            win_path = model_path.as_posix()
-            if win_path[1] == ":":
-                win_path = win_path[2:]
-            af_filter = f"arnndn=m={win_path}"
+            folder = model_path.parent
+            af_filter = f"arnndn=m={model_path.name}"
         else:
             raise ValueError(f"Unhandled mode: {mode}")
 
@@ -309,7 +310,7 @@ class AudioEngine(FFmpegEngine):
             str(self.ffmpeg_path),
             "-y",
             "-i",
-            str(input_path),
+            str(input_path.absolute()),
             "-af",
             af_filter,
             "-c:v",
@@ -318,7 +319,7 @@ class AudioEngine(FFmpegEngine):
             "error",
             "-progress",
             "pipe:1",
-            str(output_path),
+            str(output_path.absolute()),
         ]
 
         process = subprocess.Popen(
@@ -327,6 +328,7 @@ class AudioEngine(FFmpegEngine):
             stderr=subprocess.PIPE,
             text=True,
             bufsize=1,
+            cwd=folder,
         )
 
         stderr_collected: list[str] = []

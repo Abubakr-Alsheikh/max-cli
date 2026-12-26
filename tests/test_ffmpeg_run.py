@@ -64,3 +64,46 @@ def test_a_pipe_output_is_left_alone(monkeypatch):
 
     with pytest.raises(RuntimeError, match="FFmpeg Error"):
         _engine()._run(["ffmpeg", "-i", "clip.mp4", "-f", "null", "-"])
+
+
+def test_a_file_never_replaces_itself(tmp_path, monkeypatch):
+    """`max video convert clip.mp4` names clip.mp4 as its output. FFmpeg
+    refused, and the clean-up deleted the original when it was seconds old."""
+    from max_cli.core.engines.video_engine import VideoEngine
+
+    monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
+    clip = tmp_path / "clip.mp4"
+    clip.write_bytes(b"video")
+
+    def refuse(cmd, **kwargs):
+        raise subprocess.CalledProcessError(1, cmd, stderr=b"same as Input #0")
+
+    monkeypatch.setattr("subprocess.run", refuse)
+    with pytest.raises(RuntimeError, match="replace itself"):
+        VideoEngine().convert_format(clip, clip)
+    assert clip.read_bytes() == b"video"
+
+
+def test_stabilize_reads_the_motion_file_it_wrote(tmp_path, monkeypatch):
+    """The first pass wrote FFmpeg's default transforms.trf into the current
+    folder, and the second looked for another file by a path the filter
+    couldn't read."""
+    from max_cli.core.engines.video_engine import VideoEngine
+
+    monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.chdir(tmp_path)
+    Path("clip.mp4").write_bytes(b"video")
+    passes = []
+
+    def note(cmd, **kwargs):
+        passes.append((cmd, kwargs["cwd"]))
+
+    monkeypatch.setattr("subprocess.run", note)
+    VideoEngine().stabilize_video(Path("clip.mp4"), Path("out.mp4"))
+
+    (first, wrote_in), (second, read_in) = passes
+    assert wrote_in == read_in and wrote_in != tmp_path
+    assert "result=motion.trf" in first[first.index("-vf") + 1]
+    assert "input=motion.trf:" in second[second.index("-vf") + 1]
+    assert first[first.index("-i") + 1] == str(tmp_path / "clip.mp4")
+    assert second[-1] == str(tmp_path / "out.mp4")

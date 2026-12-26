@@ -64,16 +64,21 @@ class FFmpegEngine:
             "Install it via: 'brew install ffmpeg', 'sudo apt install ffmpeg', or Download from ffmpeg.org"
         )
 
-    def _run(self, cmd: list[str]):
+    def _run(self, cmd: list[str], folder: Optional[Path] = None) -> None:
         """Run an FFmpeg command whose last word is the output file.
 
         A failed run (an error, or a cancelled queue task whose FFmpeg the
         worker ended) removes the half-written output: batches skip a file
         whose result exists, so a broken one would pass for finished work.
+
+        `folder` is where FFmpeg runs, for filters that read or write a file:
+        a plain name there needs none of the escaping a path in a filter does.
+        The command's other paths must be absolute then.
         """
+        _refuse_own_input(cmd)
         started = time.time()
         try:
-            subprocess.run(cmd, check=True, capture_output=True)
+            subprocess.run(cmd, check=True, capture_output=True, cwd=folder)
         except subprocess.CalledProcessError as e:
             _remove_partial(cmd[-1], started)
             error_msg = (e.stderr or b"").decode(errors="replace").strip()
@@ -182,6 +187,19 @@ class FFmpegEngine:
         except ValueError:
             logger.warning("ffprobe returned no numeric duration for %s", input_path)
             return None
+
+
+def _refuse_own_input(cmd: list[str]) -> None:
+    """Refuse to write over a file the command reads. FFmpeg refuses too, but
+    _remove_partial then took a file saved a moment ago for its half-written
+    output, and deleted the original."""
+    output = Path(cmd[-1]).absolute()
+    for option, value in zip(cmd, cmd[1:-1]):
+        if option == "-i" and Path(value).absolute() == output:
+            raise RuntimeError(
+                f"{FFMPEG_ERROR_PREFIX} {output.name} would replace itself."
+                " Choose another format or output name."
+            )
 
 
 def _remove_partial(target: str, started: float) -> None:
