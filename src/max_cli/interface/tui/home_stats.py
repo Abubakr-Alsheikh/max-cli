@@ -39,13 +39,13 @@ class TypeLook:
 # stays free for failures.
 TYPE_LOOK: dict[str, TypeLook] = {
     "video": TypeLook("Video", "$primary"),
-    "audio": TypeLook("Audio", "$secondary"),
+    "audio": TypeLook("Audio", "$accent-lighten-2"),
     "download": TypeLook("Downloads", "$success"),
     "ai": TypeLook("AI", "$accent"),
-    "pdf": TypeLook("PDF", "$warning"),
-    "images": TypeLook("Images", "$warning-lighten-2"),
-    "files": TypeLook("Files", "$accent-lighten-2"),
-    "tools": TypeLook("Tools", "$foreground"),
+    "pdf": TypeLook("PDF", "$warning-lighten-2"),
+    "images": TypeLook("Images", "$warning"),
+    "files": TypeLook("Files", "$primary-lighten-2"),
+    "tools": TypeLook("Tools", "$foreground-darken-3"),
 }
 # Categories older Max versions logged, and what they are today.
 OLD_CATEGORIES = {"command": "tools", "file_op": "files", "task": "tools"}

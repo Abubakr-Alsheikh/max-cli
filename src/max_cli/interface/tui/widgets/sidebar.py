@@ -105,7 +105,7 @@ class NavItem(Widget, can_focus=True):
     }
     /* The page's own bar marks it; the open one is lit and on a glow. */
     NavItem.-active {
-        background: $primary 15%;
+        background: $accent 15%;
         text-style: bold;
     }
     """

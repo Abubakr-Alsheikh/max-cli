@@ -45,6 +45,7 @@ from textual.widgets.option_list import Option
 from max_cli.common.file_kinds import AUDIO, IMAGE, KIND_SUFFIXES, PDF, VIDEO, kind_of
 from max_cli.common.typed_path import typed_path, unquoted
 from max_cli.common.utils import format_size
+from max_cli.interface.tui.text import HEADER_MARK
 from max_cli.interface.tui.ui_prefs import download_folder, load_prefs, save_pref
 from max_cli.interface.tui.widgets.clearable_input import ClearableInput
 from max_cli.interface.tui.workers import show_from_worker
@@ -265,7 +266,7 @@ class PathPicker(ModalScreen[Optional[Path]]):
         padding: 0 1;
     }
     .picker-card:focus-within {
-        border: round $primary;
+        border: round $accent;
     }
     #picker-places {
         width: 30;
@@ -311,7 +312,7 @@ class PathPicker(ModalScreen[Optional[Path]]):
         background: $boost;
     }
     #picker-pin:hover {
-        background: $primary 30%;
+        background: $secondary 20%;
     }
     #picker-selected {
         height: 1;
@@ -419,7 +420,7 @@ class PathPicker(ModalScreen[Optional[Path]]):
             PickMode.SAVE: "SAVE AS",
         }[self._mode]
         return Content.assemble(
-            ("◢◤ ", "bold $secondary"),
+            HEADER_MARK,
             (what, "bold $primary"),
             (" // ", "bold"),
             (

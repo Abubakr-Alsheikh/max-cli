@@ -31,6 +31,7 @@ from max_cli.common.typed_path import typed_path, unquoted
 from max_cli.core.catalog import get_action
 from max_cli.core.catalog.spec import Action, ParamKind
 from max_cli.interface.tui.messages import OpenFile
+from max_cli.interface.tui.text import HEADER_MARK
 from max_cli.interface.tui.widgets.action_form import ActionForm
 from max_cli.interface.tui.widgets.clearable_input import ClearableInput
 from max_cli.interface.tui.widgets.sidebar import SECTION_KEYS, SECTIONS
@@ -113,7 +114,7 @@ class ToolPage(Vertical):
         margin-bottom: 1;
     }
     ToolPage .tool-card:focus-within {
-        border: round $primary;
+        border: round $accent;
     }
     ToolPage .tool-file-row {
         height: auto;
@@ -140,7 +141,7 @@ class ToolPage(Vertical):
         display: block;
     }
     ToolPage #tool-open-page:hover {
-        background: $primary 40%;
+        background: $secondary 30%;
     }
     ToolPage .tool-main {
         height: auto;
@@ -168,13 +169,13 @@ class ToolPage(Vertical):
         background: $boost;
     }
     ToolPage .chip:hover {
-        border: tall $primary 60%;
+        border: tall $secondary;
     }
     ToolPage .chip.-selected {
-        background: $primary 25%;
-        color: $primary;
+        background: $accent 15%;
+        color: $accent;
         text-style: bold;
-        border: tall $primary;
+        border: tall $accent;
     }
     ToolPage .tool-actions-card {
         padding-bottom: 1;
@@ -229,7 +230,7 @@ class ToolPage(Vertical):
 
     def _brand(self) -> Content:
         return Content.assemble(
-            ("◢◤ ", "bold $secondary"),
+            HEADER_MARK,
             (self.spec.title, "bold $primary"),
             (f" // {self.spec.tagline}\n", "bold"),
             (self.spec.hint, "$text-muted"),

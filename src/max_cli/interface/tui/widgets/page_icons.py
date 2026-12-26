@@ -63,9 +63,9 @@ PAGE_KINDS = {
     "extras": "tools",
 }
 OTHER_PAGE_COLOURS = {
-    "home": "$primary-lighten-2",
+    "home": "$foreground",
     "activity": "$success-darken-1",
-    "settings": "$secondary-darken-2",
+    "settings": "$secondary-lighten-1",
 }
 
 

@@ -55,7 +55,7 @@ ALWAYS_CONFIRM = frozenset({"files.shred"})
 
 def _field_label(param: Param) -> str:
     label = param.name.replace("_", " ").capitalize()
-    return f"{label} [red]*[/red]" if param.required else label
+    return f"{label} [$error]*[/]" if param.required else label
 
 
 def asks_first(action: Action) -> bool:
@@ -442,11 +442,11 @@ class ActionForm(Vertical):
                 one_file(self.action, values) if self.action.each_param() else values,
             )
         except MaxError as e:
-            self._set_status(markup("[red]$error[/red]", error=e))
+            self._set_status(markup("[$error]$error[/]", error=e))
             return
         if many and not found.files:
             self._set_status(
-                f"[green]Nothing to do:[/green] all {found.total} files have their "
+                f"[$success]Nothing to do:[/] all {found.total} files have their "
                 "result already. Tick Redo finished files to run them again."
             )
             return
@@ -483,7 +483,7 @@ class ActionForm(Vertical):
             self._enqueue(values)
             return
         self._set_busy(True)
-        self._set_status("[cyan]Running...[/cyan]")
+        self._set_status("[$primary]Running...[/]")
         options = self.batch_options()
         self.run_worker(
             lambda: self._run(values, *options), thread=True, group="action-form"
@@ -495,15 +495,15 @@ class ActionForm(Vertical):
         try:
             tasks, _found = enqueue_each(self.action, values, *self.batch_options())
         except MaxError as e:
-            self._set_status(markup("[red]$error[/red]", error=e))
+            self._set_status(markup("[$error]$error[/]", error=e))
             return
         if len(tasks) == 1:
             self._set_status(
-                f"[green]Queued[/green] (ID: {tasks[0].id}). J shows its progress."
+                f"[$success]Queued[/] (ID: {tasks[0].id}). J shows its progress."
             )
         else:
             self._set_status(
-                f"[green]Queued {len(tasks)} jobs[/green], one per file. J shows them."
+                f"[$success]Queued {len(tasks)} jobs[/], one per file. J shows them."
             )
         self.notify(f"Queued {self.action.group} {self.action.name}")
         from max_cli.interface.tui.widgets.jobs_drawer import JobsDrawer
@@ -529,7 +529,7 @@ class ActionForm(Vertical):
             nonlocal finished
             finished += 1
             self.app.call_from_thread(
-                self._set_status, f"[cyan]Running...[/cyan] {finished} files done"
+                self._set_status, f"[$primary]Running...[/] {finished} files done"
             )
 
         try:
@@ -555,8 +555,8 @@ class ActionForm(Vertical):
         if result is not None:
             self.post_message(self.Finished(self.action, result))
         if ok:
-            self._set_status(markup("[green]Done.[/green] $message", message=message))
+            self._set_status(markup("[$success]Done.[/] $message", message=message))
             self.notify(message)
         else:
-            self._set_status(markup("[red]Failed:[/red] $message", message=message))
+            self._set_status(markup("[$error]Failed:[/] $message", message=message))
             self.notify(message, severity="error")

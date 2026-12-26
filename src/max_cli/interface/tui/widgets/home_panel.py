@@ -32,6 +32,7 @@ from max_cli.common.activity_log import ActivityEntry, ActivityLog
 from max_cli.common.utils import format_size
 from max_cli.interface.tui import home_stats
 from max_cli.interface.tui.messages import AskAI, OpenPage
+from max_cli.interface.tui.text import HEADER_MARK
 from max_cli.interface.tui.widgets.charts import (
     HBar,
     HBarChart,
@@ -100,7 +101,7 @@ def load_colour(percent: float) -> str:
 
 
 def trend(this_week: int, last_week: int) -> Content:
-    """`▲ 9 vs last week`: green up, amber down."""
+    """`▲ 9 vs last week`: green up, yellow down."""
     if this_week == last_week:
         return Content.styled("= last week", "$text-muted")
     if this_week > last_week:
@@ -165,8 +166,8 @@ class Launcher(Widget, can_focus=True):
         border: round $border;
     }
     Launcher:hover, Launcher:focus {
-        background: $primary 18%;
-        border: round $primary;
+        background: $secondary 20%;
+        border: round $secondary;
     }
     Launcher.-chip {
         height: 1;
@@ -180,7 +181,7 @@ class Launcher(Widget, can_focus=True):
     }
     Launcher.-chip:hover, Launcher.-chip:focus {
         border: none;
-        background: $primary 25%;
+        background: $secondary 25%;
     }
     """
     BINDINGS = [("enter", "launch", "Open"), ("space", "launch", "Open")]
@@ -346,22 +347,25 @@ class HomePanel(Vertical):
         border-subtitle-color: $text-muted;
         padding: 0 1;
     }
-    HomePanel .home-card:hover, HomePanel .home-card:focus-within {
-        border: round $primary;
+    HomePanel .home-card:hover {
+        border: round $secondary;
+    }
+    HomePanel .home-card:focus-within {
+        border: round $accent;
     }
     /* The ask bar: the page's hook, so it glows in the brand colour. */
     #home-ask {
         height: 3;
         margin-bottom: 1;
-        border: round $secondary 60%;
-        border-title-color: $secondary;
+        border: round $accent 60%;
+        border-title-color: $accent;
     }
     #home-ask:focus-within {
-        border: round $secondary;
+        border: round $accent;
     }
     #home-ask-mark {
         width: 3;
-        color: $secondary;
+        color: $accent;
         text-style: bold;
         content-align: left middle;
     }
@@ -560,12 +564,12 @@ class HomePanel(Vertical):
         now = datetime.now()
         line = f"{greeting(now)}  ·  {now:%a %d %b  %H:%M}"
         return Content.assemble(
-            ("◢◤ ", "bold $secondary"),
+            HEADER_MARK,
             ("MAX", "bold $primary"),
             (" // COMMAND CENTER\n", "bold"),
             (line, "$text-muted"),
             *(
-                [("  ·  ", "$text-muted"), (f"{streak}-day streak", "bold $secondary")]
+                [("  ·  ", "$text-muted"), (f"{streak}-day streak", "bold $accent")]
                 if streak > 1
                 else []
             ),
@@ -746,7 +750,7 @@ class HomePanel(Vertical):
             empty.remove()
         row.mount_all(
             Launcher(
-                Content.assemble(("▸ ", "$secondary"), action_id.replace(".", " ")),
+                Content.assemble(("▸ ", "$accent"), action_id.replace(".", " ")),
                 action=action_id,
                 chip=True,
             )

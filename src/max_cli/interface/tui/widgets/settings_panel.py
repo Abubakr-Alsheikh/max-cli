@@ -27,7 +27,7 @@ from textual.widgets import Button, Checkbox, Input, Label, Select, Static
 from max_cli.common.typed_path import typed_path, unquoted
 from max_cli.common.utils import format_size
 from max_cli.config import Settings, settings
-from max_cli.interface.tui.text import markup, relative_time
+from max_cli.interface.tui.text import HEADER_MARK, markup, relative_time
 from max_cli.interface.tui.widgets.ai_slot import FALLBACK, MAIN, AISlot, slot_settings
 from max_cli.interface.tui.widgets.clearable_input import ClearableInput
 from max_cli.interface.tui.workers import show_from_worker
@@ -259,7 +259,7 @@ class SettingsPanel(Vertical):
         margin-bottom: 1;
     }
     SettingsPanel .settings-card:focus-within {
-        border: round $primary;
+        border: round $accent;
     }
     SettingsPanel .settings-grid {
         grid-size: 2;
@@ -370,7 +370,7 @@ class SettingsPanel(Vertical):
     @staticmethod
     def _brand() -> Content:
         return Content.assemble(
-            ("◢◤ ", "bold $secondary"),
+            HEADER_MARK,
             ("SETTINGS", "bold $primary"),
             (" // DEFAULTS AND UPKEEP\n", "bold"),
             (

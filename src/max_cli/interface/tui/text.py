@@ -10,6 +10,9 @@ from datetime import datetime
 
 from textual.content import Content
 
+# Opens every page's header, before the page's name.
+HEADER_MARK = ("◢◤ ", "bold $accent")
+
 
 def markup(template: str, **values: object) -> Content:
     """`template` is our markup; each `$name` is filled with `values[name]` as plain text."""

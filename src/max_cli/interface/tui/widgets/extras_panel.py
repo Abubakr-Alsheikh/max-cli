@@ -23,6 +23,7 @@ from textual.widgets import Button, Input, Static
 
 from max_cli.core.catalog import get_action
 from max_cli.interface.tui.messages import OpenFile
+from max_cli.interface.tui.text import HEADER_MARK
 from max_cli.interface.tui.widgets.action_form import ActionForm
 from max_cli.interface.tui.widgets.sidebar import SECTION_KEYS
 
@@ -72,7 +73,7 @@ class ExtrasPanel(Vertical):
         margin-bottom: 1;
     }
     ExtrasPanel .extras-card:focus-within {
-        border: round $primary;
+        border: round $accent;
     }
     ExtrasPanel ActionForm {
         padding: 0;
@@ -137,7 +138,7 @@ class ExtrasPanel(Vertical):
     @staticmethod
     def _brand() -> Content:
         return Content.assemble(
-            ("◢◤ ", "bold $secondary"),
+            HEADER_MARK,
             ("EXTRAS", "bold $primary"),
             (" // QR CODES AND THE CLIPBOARD\n", "bold"),
             (

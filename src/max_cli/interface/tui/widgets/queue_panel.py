@@ -28,7 +28,7 @@ from max_cli.common.utils import format_size
 from max_cli.core.engines.task_manager import get_task_manager
 from max_cli.core.engines.task_queue import TaskItem, TaskStatus, TaskType
 from max_cli.interface.tui.messages import OpenPage
-from max_cli.interface.tui.text import relative_time
+from max_cli.interface.tui.text import HEADER_MARK, relative_time
 from max_cli.interface.tui.widgets.charts import Meter
 
 FINISHED_SHOWN = 8
@@ -205,7 +205,7 @@ class TaskRow(Vertical):
         text-style: bold;
     }
     TaskRow Button.row-action:hover {
-        background: $primary 30%;
+        background: $secondary 20%;
     }
     TaskRow Button.-cancel {
         color: $error;
@@ -356,7 +356,7 @@ class QueuePanel(Vertical):
         margin-bottom: 1;
     }
     QueuePanel .queue-card:focus-within {
-        border: round $primary;
+        border: round $accent;
     }
     #queue-tiles {
         height: auto;
@@ -456,7 +456,7 @@ class QueuePanel(Vertical):
     @staticmethod
     def _brand() -> Content:
         return Content.assemble(
-            ("◢◤ ", "bold $secondary"),
+            HEADER_MARK,
             ("QUEUE", "bold $primary"),
             (" // TASK CONTROL\n", "bold"),
             (

@@ -75,7 +75,7 @@ This plan replaces the "design standard" item in `dashboard-ui-redesign.md`.
   - The choice is saved as `sidebar_open`; the older `sidebar_compact` and `sidebar_collapsed` keys are ignored.
 
 ### R2: Theme and navigation
-- [x] One registered Max theme, `max-cyber` (`interface/tui/theme.py`), replaces the `$var` overrides in `app.py`. The Ctrl+P theme choice is remembered in `ui_prefs` (2026-09-29).
+- [x] One registered Max theme, `max-cyber` (`interface/tui/theme.py`), replaces the `$var` overrides in `app.py`. The Ctrl+P theme choice is remembered in `ui_prefs` (2026-09-29). Blue for titles and values, orange for focus, selection and highlights since 2026-12-26.
 - [ ] A light variant.
 - [x] Page jumps and main actions in the command palette (`interface/tui/commands.py`, 2026-10-02).
 - [ ] Footer shows each page's keys. The app has a `Footer`, but most pages define no bindings of their own, so it shows only the app's keys.
@@ -86,7 +86,7 @@ This plan replaces the "design standard" item in `dashboard-ui-redesign.md`.
   - Header with greeting, clock and status lights (online, FFmpeg, AI key).
   - Live CPU and memory gauges with a 2-minute history, and a disk capacity meter, all in large `Digits`.
   - Downloads, actions, queue and downloaded-size tiles.
-  - Charts: activity over 14 days (today in magenta) and a by-type breakdown, from `widgets/charts.py`.
+  - Charts: activity over 14 days (today in orange) and a by-type breakdown, from `widgets/charts.py`.
   - Quick launch with number keys, and a recent-activity feed.
 - [x] Download: the same style (2026-09-30).
   - `◢◤ DOWNLOAD // MEDIA GRABBER` header. (The Simple/Advanced switch went in the second round.)

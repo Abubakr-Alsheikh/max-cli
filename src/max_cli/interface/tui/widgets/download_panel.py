@@ -59,7 +59,7 @@ from max_cli.config import settings
 from max_cli.core.catalog import get_action
 from max_cli.core.engines.download_history import DownloadHistory
 from max_cli.interface.tui.messages import OpenPage
-from max_cli.interface.tui.text import markup, relative_time
+from max_cli.interface.tui.text import HEADER_MARK, markup, relative_time
 from max_cli.interface.tui.ui_prefs import (
     DOWNLOAD_FOLDER_PREF,
     download_folder,
@@ -428,7 +428,7 @@ def media_facts(media: Any) -> Content:
         short_size(media.audio_size_bytes) if media.audio_size_bytes else "",
     )
     if audio:
-        lines.append(_fact("Audio", audio, "$secondary"))
+        lines.append(_fact("Audio", audio, "$accent-lighten-2"))
     if media.subtitle_languages or media.has_auto_captions:
         lines.append(_fact("Subtitles", _subtitles(media)))
     if media.site:
@@ -502,7 +502,7 @@ class DownloadRow(Vertical):
         width: auto;
         height: 1;
         padding: 0 1;
-        color: $secondary;
+        color: $accent;
         text-style: bold;
     }
     /* One-line buttons, so a row isn't three lines taller than its text. */
@@ -517,7 +517,7 @@ class DownloadRow(Vertical):
         text-style: bold;
     }
     DownloadRow Button.row-action:hover {
-        background: $primary 30%;
+        background: $secondary 20%;
     }
     DownloadRow Button.-cancel {
         color: $error;
@@ -678,13 +678,13 @@ class DownloadPanel(Vertical):
         background: $boost;
     }
     .segmented Button:hover, .chip:hover {
-        border: tall $primary 60%;
+        border: tall $secondary;
     }
     .segmented Button.-selected, .chip.-selected {
-        background: $primary 25%;
-        color: $primary;
+        background: $accent 15%;
+        color: $accent;
         text-style: bold;
-        border: tall $primary;
+        border: tall $accent;
     }
     .card {
         height: auto;
@@ -696,7 +696,7 @@ class DownloadPanel(Vertical):
         margin-bottom: 1;
     }
     .card:focus-within {
-        border: round $primary;
+        border: round $accent;
     }
     #dl-link-row, #dl-folder-row, #dl-actions,
     #dl-playlist-actions, #dl-history-bar,
@@ -1052,7 +1052,7 @@ class DownloadPanel(Vertical):
     def _brand() -> Content:
         at_once = settings.GRAB_MAX_CONCURRENT
         return Content.assemble(
-            ("◢◤ ", "bold $secondary"),
+            HEADER_MARK,
             ("DOWNLOAD", "bold $primary"),
             (" // MEDIA GRABBER\n", "bold"),
             (
@@ -1252,7 +1252,7 @@ class DownloadPanel(Vertical):
         parts: list[tuple[str, str]] = [
             (
                 f"{SPINNER_FRAMES[self._spin_frame % len(SPINNER_FRAMES)]} ",
-                "bold $secondary",
+                "bold $accent",
             ),
             ("Checking the link", "bold $primary"),
             (f"  {seconds}s", "$text-muted"),

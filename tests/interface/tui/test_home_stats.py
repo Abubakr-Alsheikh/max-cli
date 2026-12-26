@@ -62,7 +62,8 @@ def test_a_day_is_split_by_kind_biggest_kind_first():
 
     today = home_stats.daily_stacks(entries, TODAY)[-1]
 
-    assert today.parts == ((2, "$primary"), (1, "$secondary"))
+    video, audio = home_stats.look("video"), home_stats.look("audio")
+    assert today.parts == ((2, video.style), (1, audio.style))
 
 
 def test_totals_compare_weeks_and_add_up_savings():

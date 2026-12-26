@@ -38,7 +38,7 @@ Badges next to a section show what needs a look: a green `2` on Download means t
 
 The dashboard remembers whether you left the sidebar open or folded. In a window narrower than 100 columns it always shows icons only.
 
-Each page shows as a neon code: a bar in the page's colour, the key that opens it as two digits, and its name (`02 DOWNLOAD`). Video is cyan, Audio magenta, Downloads green and so on, the same colours Home's BY TYPE chart uses. The open page's bar and code light up; the others are faded.
+Each page shows as a neon code: a bar in the page's colour, the key that opens it as two digits, and its name (`02 DOWNLOAD`). Video is blue, Audio peach, Downloads green, AI orange and so on, the same colours Home's BY TYPE chart uses. The open page's bar and code light up; the others are faded.
 
 For icons, run `max config setup-font` once: it installs a Nerd Font and offers to make it Windows Terminal's font. The pages then show an icon in their colour before each name (`02 󰇚 DOWNLOAD`), and the folded sidebar shows the icons. **Page icons** on the Settings page picks the style:
 
@@ -224,7 +224,7 @@ When tasks wait, including any left from earlier runs, the dashboard starts the 
 
 ## Theme
 
-The dashboard uses its own dark theme, `max-cyber`. Press `Ctrl+P` and search "theme" to try another one; the dashboard remembers your choice.
+The dashboard uses its own dark theme, `max-cyber`: blue on deep navy, with orange for the open page, the chosen options and the card you're typing in. Press `Ctrl+P` and search "theme" to try another one; the dashboard remembers your choice.
 
 ## Keyboard Shortcuts
 

@@ -25,6 +25,7 @@ from textual.timer import Timer
 from textual.widgets import Button, Checkbox, Collapsible, Input, Markdown, Static
 
 from max_cli.interface.tui.messages import OpenPage
+from max_cli.interface.tui.text import HEADER_MARK
 from max_cli.interface.tui.widgets.clearable_input import ClearableInput
 from max_cli.interface.tui.widgets.sidebar import SECTION_KEYS
 
@@ -422,7 +423,7 @@ class AIPanel(Vertical):
         padding: 0 1;
     }
     AIPanel .ai-card:focus-within {
-        border: round $primary;
+        border: round $accent;
     }
     #ai-setup {
         display: none;
@@ -469,7 +470,7 @@ class AIPanel(Vertical):
         margin-top: 1;
         padding: 0 1;
         background: $boost;
-        border-left: thick $secondary;
+        border-left: thick $accent;
     }
     #ai-input-row {
         margin-top: 1;
@@ -556,7 +557,7 @@ class AIPanel(Vertical):
     @staticmethod
     def _brand() -> Content:
         return Content.assemble(
-            ("◢◤ ", "bold $secondary"),
+            HEADER_MARK,
             ("AI", "bold $primary"),
             (" // ASK MAX TO DO IT\n", "bold"),
             (
@@ -663,7 +664,7 @@ class AIPanel(Vertical):
         log = self._log()
         log.mount(
             Static(
-                Content.assemble(("You\n", "bold $secondary"), request),
+                Content.assemble(("You\n", "bold $accent"), request),
                 classes="ai-you",
             )
         )
