@@ -4,6 +4,10 @@
 // PDF fields come from files anyone may have made.
 
 const POLL_MS = 400;
+const RETRY_MS = 3000;
+const JOB_KEY = "max-job"; // sessionStorage: a phone reloads a page it put away
+// Types some browsers leave out of video/* and audio/*.
+const MORE_SUFFIXES = ",.mkv,.avi,.flv,.wmv,.wma,.opus,.heic";
 const BUSY = ["waiting", "running"];
 const $ = (id) => document.getElementById(id);
 
@@ -31,10 +35,14 @@ function sizeText(bytes) {
   return `${step ? bytes.toFixed(1) : bytes} ${units[step]}`;
 }
 
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
 function show(element, text) {
   element.textContent = text;
   element.hidden = !text;
 }
+
+class Unreachable extends Error {}
 
 async function call(method, path, data) {
   const options = { method, headers: { "X-Max-Request": "1" } };
@@ -43,7 +51,7 @@ async function call(method, path, data) {
   try {
     response = await fetch(path, options);
   } catch {
-    throw new Error("Max isn't answering. Is max serve still running?");
+    throw new Unreachable("Max isn't answering. Is max serve still running?");
   }
   const reply = await response.json();
   if (!response.ok) throw new Error(reply.error);
@@ -76,9 +84,15 @@ function fail(file, message) {
   file.status = message;
 }
 
+async function newJob() {
+  const job = await call("POST", "/api/jobs");
+  sessionStorage.setItem(JOB_KEY, job.id);
+  return job.id;
+}
+
 async function upload(file, source) {
   try {
-    state.job = state.job || call("POST", "/api/jobs").then((job) => job.id);
+    state.job = state.job || newJob();
     const job = await state.job;
     if (file.removed) return;
     Object.assign(file, await send(file, source, job), { status: "" });
@@ -173,6 +187,7 @@ async function startOver() {
     if (file.request) file.request.abort();
   }
   Object.assign(state, { job: null, files: [], action: null });
+  sessionStorage.removeItem(JOB_KEY);
   $("results-card").hidden = true;
   $("form").hidden = true;
   show($("notice"), "");
@@ -199,8 +214,8 @@ function fits(action, files) {
 function drawActions() {
   const files = ready();
   const offered = files.length ? state.setup.actions.filter((item) => fits(item, files)) : [];
-  const mixed = new Set(files.map((file) => file.kind)).size > 1;
-  show($("actions-note"), mixed ? "Images and PDFs together have no action. Remove one kind." : "");
+  const lost = files.length && !offered.length;
+  show($("actions-note"), lost ? "No action takes these files together. Remove one kind." : "");
   $("actions-card").hidden = !files.length;
   $("actions").replaceChildren(
     ...offered.map((action) => {
@@ -313,20 +328,69 @@ async function run(event) {
   setRunning(true);
   try {
     const job = await state.job;
-    let status = await call("POST", `/api/jobs/${job}/run`, {
+    const status = await call("POST", `/api/jobs/${job}/run`, {
       action: state.action.id,
       values: values(),
       files: ready().map((file) => file.number),
     });
-    while (BUSY.includes(status.status)) {
-      $("progress").textContent = status.status === "waiting" ? "Waiting for a free slot..." : "Working...";
-      await new Promise((done) => setTimeout(done, POLL_MS));
-      status = await call("GET", `/api/jobs/${job}`);
-    }
-    $("progress").textContent = { done: "Done", stopped: "Stopped" }[status.status] || "";
-    if (status.status !== "stopped") drawResults(status);
+    await follow(status);
   } catch (error) {
     $("progress").textContent = "";
+    show($("form-error"), error.message);
+  }
+  setRunning(false);
+}
+
+function clock(ms) {
+  const seconds = Math.floor(ms / 1000);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+// Watch the job until it ends. A phone that sleeps loses the connection while
+// the computer works on, so a failed look is tried again.
+async function follow(status) {
+  let started = 0;
+  while (BUSY.includes(status.status)) {
+    if (status.status === "waiting") {
+      $("progress").textContent = status.ahead ? `Waiting: ${status.ahead} before this one` : "Waiting...";
+    } else {
+      started = started || Date.now();
+      $("progress").textContent = `Working... ${clock(Date.now() - started)}`;
+    }
+    await sleep(POLL_MS);
+    try {
+      status = await call("GET", `/api/jobs/${status.id}`);
+    } catch (error) {
+      if (!(error instanceof Unreachable)) throw error;
+      $("progress").textContent = "Can't reach Max. Trying again...";
+      await sleep(RETRY_MS);
+    }
+  }
+  $("progress").textContent = { done: "Done", stopped: "Stopped" }[status.status] || "";
+  if (status.status === "done" || status.status === "failed") drawResults(status);
+}
+
+// The page was reloaded: show the job it had.
+async function resume() {
+  const id = sessionStorage.getItem(JOB_KEY);
+  if (!id) return;
+  let job;
+  try {
+    job = await call("GET", `/api/jobs/${id}`);
+  } catch {
+    sessionStorage.removeItem(JOB_KEY); // the job is gone: start fresh
+    return;
+  }
+  state.job = Promise.resolve(id);
+  state.files = job.files.map((file) => ({ ...file, status: "" }));
+  drawFiles();
+  const action = state.setup.actions.find((item) => item.id === job.action);
+  if (!action || !fits(action, ready())) return;
+  chooseAction(action);
+  setRunning(BUSY.includes(job.status));
+  try {
+    await follow(job);
+  } catch (error) {
     show($("form-error"), error.message);
   }
   setRunning(false);
@@ -351,6 +415,15 @@ function drawResult(job, result, number) {
     open.setAttribute("aria-label", `Open ${result.name}`);
     open.append(make("img", { src: view, alt: "", loading: "lazy" }));
     row.append(open);
+  }
+  const player = /\.(mp4|m4v|webm|mov)$/i.test(result.name)
+    ? "video"
+    : /\.(mp3|m4a|aac|wav|flac|ogg|opus)$/i.test(result.name) && "audio";
+  if (player) {
+    const media = make(player, { controls: true, preload: "metadata", src: `${url}?view=1&at=${Date.now()}` });
+    media.setAttribute("playsinline", ""); // iPhones go full screen without it
+    media.onerror = () => media.remove(); // a format this browser can't play
+    row.append(media);
   }
   row.append(make("span", { className: "name", textContent: result.all ? "Everything in one ZIP" : result.name }));
   const size = make("span", { className: "size", textContent: sizeText(result.size) });
@@ -407,8 +480,11 @@ async function start() {
   }
   if (state.setup.on_network) {
     $("where").textContent = "Files go to the computer running Max, over your network. Max works on copies.";
+  } else {
+    $("picker").accept += MORE_SUFFIXES;
   }
   $("files-card").hidden = false;
+  await resume();
 }
 
 $("picker").onchange = (event) => {

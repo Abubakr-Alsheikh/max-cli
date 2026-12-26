@@ -453,3 +453,108 @@ def test_the_terminal_hears_of_each_browser(server):
     Browser(server).pair(server)
     Browser(server).json("POST", "/api/pair", {"code": "wrong"})
     assert seen == ["127.0.0.1"]
+
+
+@pytest.mark.parametrize(
+    "header, status, content, sent",
+    [
+        (None, 200, b"0123456789", None),
+        ("bytes=0-1", 206, b"01", "bytes 0-1/10"),
+        ("bytes=7-", 206, b"789", "bytes 7-9/10"),
+        ("bytes=-3", 206, b"789", "bytes 7-9/10"),
+        ("bytes=8-99", 206, b"89", "bytes 8-9/10"),
+        ("bytes=10-", 416, b"", "bytes */10"),
+        ("bytes=5-2", 200, b"0123456789", None),
+        ("bytes=0-1,4-5", 200, b"0123456789", None),
+        ("nonsense", 200, b"0123456789", None),
+    ],
+)
+def test_players_get_the_part_they_ask_for(
+    server, browser, header, status, content, sent
+):
+    job = server.jobs.get(browser.new_job())
+    path = job.folder / "a.mp4"
+    path.write_bytes(b"0123456789")
+    job.results = [web_jobs.Result(path, 10)]
+
+    response, body = browser.send(
+        "GET", f"/api/jobs/{job.id}/results/0?view=1", headers={"Range": header}
+    )
+
+    assert (response.status, body) == (status, content)
+    assert response.getheader("Content-Range") == sent
+    assert response.getheader("Content-Type") == "video/mp4"
+
+
+def _job_with_a_video(browser) -> str:
+    job = browser.new_job()
+    status, reply = browser.upload(job, "a.mp4", b"\0\0\0\x20ftypisom")
+    assert status == 201, reply
+    return job
+
+
+def test_slow_jobs_wait_in_line_and_photos_pass_them(
+    server, browser, dummy_image, monkeypatch
+):
+    monkeypatch.setattr(web_jobs, "_require_ffmpeg", lambda: None)
+    videos = [_job_with_a_video(browser) for _ in range(3)]
+    photo = browser.new_job()
+    browser.upload(photo, "a.jpg", dummy_image.read_bytes())
+    with monkeypatch.context() as patch:
+        _slow_process(patch)
+        body = {"action": "video.mute", "files": [0], "values": {}}
+        for job in videos:
+            assert browser.json("POST", f"/api/jobs/{job}/run", body)[0] == 202
+        ends = time.monotonic() + 10
+        while server.jobs.get(videos[0]).process is None and time.monotonic() < ends:
+            time.sleep(0.02)
+
+    assert browser.run(photo, "images.strip", [0])["status"] == "done"
+    replies = [browser.json("GET", f"/api/jobs/{job}")[1] for job in videos]
+    assert [reply["ahead"] for reply in replies] == [0, 1, 2]
+    assert replies[1]["action"] == "video.mute"
+    assert replies[1]["files"][0]["name"] == "a.mp4"
+    for job in reversed(videos):
+        browser.json("POST", f"/api/jobs/{job}/stop")
+
+
+def test_without_ffmpeg_the_page_says_what_to_do(browser, monkeypatch):
+    from max_cli.core.engines import ffmpeg_base
+
+    def missing(self, auto_resolve):
+        raise RuntimeError("no FFmpeg")
+
+    monkeypatch.setattr(ffmpeg_base.FFmpegEngine, "_resolve_ffmpeg", missing)
+    job = _job_with_a_video(browser)
+    status, reply = browser.json(
+        "POST", f"/api/jobs/{job}/run", {"action": "video.mute", "files": [0]}
+    )
+    assert status == 400 and "setup-ffmpeg" in reply["error"]
+
+
+def test_stop_ends_the_programs_a_job_started(tmp_path):
+    import subprocess
+
+    import psutil
+
+    from max_cli.interface.web.process_tree import end_tree
+
+    note = tmp_path / "child"
+    code = (
+        "import pathlib, subprocess, sys, time;"
+        "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']);"
+        "n = pathlib.Path(sys.argv[1]);"
+        "n.with_suffix('.tmp').write_text(str(p.pid)); n.with_suffix('.tmp').replace(n);"
+        "time.sleep(60)"
+    )
+    parent = subprocess.Popen([sys.executable, "-c", code, str(note)])
+    ends = time.monotonic() + 20
+    while not note.exists() and time.monotonic() < ends:
+        time.sleep(0.05)
+    child = psutil.Process(int(note.read_text(encoding="utf-8")))
+
+    end_tree(parent.pid)
+
+    parent.wait(timeout=10)
+    child.wait(timeout=10)
+    end_tree(parent.pid)  # gone already: no error

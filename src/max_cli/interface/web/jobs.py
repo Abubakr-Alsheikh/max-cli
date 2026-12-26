@@ -1,7 +1,9 @@
 """The page's jobs: uploaded files, one run at a time per job, and its results."""
 
+import itertools
 import json
 import logging
+import os
 import subprocess
 import sys
 import threading
@@ -14,7 +16,9 @@ from typing import IO, Any, Optional, Protocol
 
 import max_cli
 from max_cli.common.exceptions import ResourceNotFoundError, ValidationError
+from max_cli.common.file_kinds import AUDIO, VIDEO
 from max_cli.interface.web import forms, workspace
+from max_cli.interface.web.process_tree import end_tree
 from max_cli.interface.web.run_job import ALL_RESULTS_FILE, OUTCOME_FILE
 
 logger = logging.getLogger(__name__)
@@ -25,7 +29,11 @@ RUN_JOB_COMMAND = ("-m", "max_cli.interface.web.run_job")
 IMPORT_ROOT = Path(max_cli.__file__).resolve().parent.parent
 ERROR_LOG = "errors.log"
 PARALLEL_JOBS = 2
-RUN_TIMEOUT_SECONDS = 30 * 60
+# Video, audio and OCR wait in a line of their own: one FFmpeg uses the whole
+# processor, and a photo shouldn't wait behind an hour of video.
+PARALLEL_SLOW_JOBS = 1
+SLOW_KINDS = frozenset({VIDEO, AUDIO})
+RUN_TIMEOUT_SECONDS = 30 * 60  # for the quick ones; a long video may take hours
 MAX_FILES = 100
 CHUNK_BYTES = 1024 * 1024
 
@@ -62,6 +70,9 @@ class Job:
     uploads: dict[int, Upload] = field(default_factory=dict)
     next_file: int = 0
     status: str = READY
+    action: str = ""
+    slow: bool = False
+    turn: int = 0  # its place in the line: lower goes first
     results: list[Result] = field(default_factory=list)
     messages: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
@@ -80,6 +91,16 @@ class Job:
         return {
             "id": self.id,
             "status": self.status,
+            "action": self.action,
+            "files": [
+                {
+                    "number": number,
+                    "name": upload.path.name,
+                    "kind": upload.kind,
+                    "size": upload.size,
+                }
+                for number, upload in sorted(self.uploads.items())
+            ],
             "messages": self.messages,
             "problems": self.problems,
             "fields": self.fields,
@@ -102,7 +123,11 @@ class Jobs:
     def __init__(self) -> None:
         self._jobs: dict[str, Job] = {}
         self._lock = threading.RLock()
-        self._pool = ThreadPoolExecutor(PARALLEL_JOBS, thread_name_prefix="web-job")
+        self._turns = itertools.count(1)
+        self._quick = ThreadPoolExecutor(PARALLEL_JOBS, thread_name_prefix="web-job")
+        self._slow = ThreadPoolExecutor(
+            PARALLEL_SLOW_JOBS, thread_name_prefix="web-slow-job"
+        )
         workspace.sweep()
 
     def create(self) -> Job:
@@ -118,6 +143,18 @@ class Jobs:
             raise ResourceNotFoundError("This job is gone. Add the files again.")
         job.touched = time.monotonic()
         return job
+
+    def ahead(self, job: Job) -> int:
+        """How many jobs run or wait before this one."""
+        if job.status != WAITING:
+            return 0
+        with self._lock:
+            return sum(
+                other.status in BUSY
+                and other.slow == job.slow
+                and other.turn < job.turn
+                for other in self._jobs.values()
+            )
 
     def add_file(self, job: Job, name: str, size: int, source: Readable) -> int:
         """Store `size` bytes from `source` as a new file; its number."""
@@ -163,13 +200,20 @@ class Jobs:
         except KeyError:
             raise ValidationError("A chosen file isn't uploaded.") from None
         runs = forms.runs_for(action, values, files)
+        slow = action.queueable or any(
+            job.uploads[number].kind in SLOW_KINDS for number in file_numbers
+        )
+        if slow and action.group != "pdf":
+            _require_ffmpeg()
         self._refuse_when_busy(job)
         _settle(job)  # a stopped run may still be ending
         with self._lock:
             self._refuse_when_busy(job)
             self._forget_results(job)
-            job.status = WAITING
-            job.future = self._pool.submit(self._run, job, action_id, runs)
+            job.status, job.action, job.slow = WAITING, action_id, slow
+            job.turn = next(self._turns)
+            pool = self._slow if slow else self._quick
+            job.future = pool.submit(self._run, job, action_id, runs)
 
     def stop(self, job: Job) -> None:
         """End the job's process. Its files stay, to try again."""
@@ -178,7 +222,7 @@ class Jobs:
                 return
             job.status = STOPPED
             if job.process is not None:
-                job.process.kill()
+                end_tree(job.process.pid)
 
     def remove(self, job: Job) -> None:
         self.stop(job)
@@ -206,7 +250,8 @@ class Jobs:
             jobs = list(self._jobs.values())
         for job in jobs:
             self.remove(job)
-        self._pool.shutdown()
+        self._quick.shutdown()
+        self._slow.shutdown()
 
     def _refuse_when_busy(self, job: Job) -> None:
         if job.status in BUSY:
@@ -224,7 +269,13 @@ class Jobs:
 
     def _run(self, job: Job, action_id: str, runs: list[dict[str, Any]]) -> None:
         request = json.dumps(
-            {"folder": str(job.folder), "action": action_id, "runs": runs}
+            {
+                "folder": str(job.folder),
+                "action": action_id,
+                "runs": runs,
+                "slow": job.slow,
+                "server": os.getpid(),
+            }
         ).encode("utf-8")
         try:
             with (job.folder / ERROR_LOG).open("wb") as errors:
@@ -234,7 +285,9 @@ class Jobs:
                     process = _start_process(errors)
                     job.process = process
                     job.status = RUNNING
-                problem = _wait(process, request)
+                problem = _wait(
+                    process, request, None if job.slow else RUN_TIMEOUT_SECONDS
+                )
         except OSError as e:
             logger.warning("Could not run %s: %s", action_id, e)
             problem = "Max couldn't start the work."
@@ -275,12 +328,26 @@ def _start_process(errors: IO[bytes]) -> "subprocess.Popen[bytes]":
     )
 
 
-def _wait(process: "subprocess.Popen[bytes]", request: bytes) -> str:
+def _require_ffmpeg() -> None:
+    from max_cli.core.engines.ffmpeg_base import FFmpegEngine
+
+    try:
+        FFmpegEngine(auto_resolve=False)
+    except RuntimeError:
+        raise ValidationError(
+            "Video and audio need FFmpeg, which this computer doesn't have."
+            " Run max config setup-ffmpeg on it, then try again."
+        ) from None
+
+
+def _wait(
+    process: "subprocess.Popen[bytes]", request: bytes, timeout: Optional[int]
+) -> str:
     """Send the request and wait for the work. What went wrong, or ""."""
     try:
-        process.communicate(request, timeout=RUN_TIMEOUT_SECONDS)
+        process.communicate(request, timeout=timeout)
     except subprocess.TimeoutExpired:
-        process.kill()
+        end_tree(process.pid)
         process.wait()
         return "This took too long, so Max stopped it."
     return ""

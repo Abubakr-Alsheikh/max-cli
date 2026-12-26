@@ -11,14 +11,18 @@ from max_cli.interface.web import forms
 
 # Dashboard actions the page leaves out, and why.
 NOT_ON_THE_PAGE = {
-    "pdf.ocr": "slow work: needs the queue",
+    "video.concat": "reads its videos from a pattern or a list of paths",
+    "audio.denoise": "video.denoise takes audio files too",
+    "audio.transcribe": "spends the owner's Gemini key",
+    "audio.set": "changes the file in place",
+    "audio.clear": "changes the file in place",
+    "audio.batch": "changes the files in place",
+    "audio.organize": "moves files",
 }
 WHOLE_GROUPS_LEFT_OUT = {
     "files": "works on the folders of this computer",
     "grab": "downloads to this computer",
     "tools": "uses this computer's clipboard",
-    "video": "slow work: needs the queue",
-    "audio": "slow work: needs the queue",
 }
 
 
@@ -88,11 +92,19 @@ def test_compare_needs_two_files():
         ("pdf.compress", {"quality": {"a": 1}}),
         ("pdf.compress", {"quality": [1]}),
         ("pdf.lock", {}),
+        ("video.cut", {}),
+        ("video.gif", {"width": "100000"}),
+        ("video.gif", {"fps": "0"}),
+        ("video.convert", {"format": "../../x"}),
+        ("video.louder", {"db": "nan"}),
+        ("video.louder", {"db": "inf"}),
     ],
 )
 def test_bad_values_are_refused(action_id, values):
     with pytest.raises(ValidationError):
-        forms.runs_for(forms.web_action(action_id), values, [Path("a.pdf")])
+        action = forms.web_action(action_id)
+        name = "a.pdf" if action.group == "pdf" else "a.mp4"
+        forms.runs_for(action, values, [Path(name)])
 
 
 def test_a_file_of_another_kind_is_refused():
@@ -100,7 +112,9 @@ def test_a_file_of_another_kind_is_refused():
         forms.runs_for(forms.web_action("images.strip"), {}, [Path("a.pdf")])
 
 
-@pytest.mark.parametrize("action_id", ["files.shred", "video.compress", "", "nope"])
+@pytest.mark.parametrize(
+    "action_id", ["files.shred", "video.record", "audio.transcribe", "", "nope"]
+)
 def test_actions_off_the_page_are_refused(action_id):
     with pytest.raises(ValidationError):
         forms.web_action(action_id)

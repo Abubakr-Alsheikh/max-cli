@@ -1,6 +1,6 @@
 # Serve: Max in Your Browser
 
-`max serve` opens Max's image and PDF tools as a page in your browser. Drop files in, pick what to do, set the options and download the results.
+`max serve` opens Max's video, audio, image and PDF tools as a page in your browser. Drop files in, pick what to do, set the options and download the results.
 
 ```bash
 max serve                       # opens the page
@@ -24,12 +24,24 @@ Press Ctrl+C in the terminal to stop it.
 
 | Files | Actions |
 |-------|---------|
+| Video | compress, convert, to-audio, gif, cut, cut-silence, snap, louder, mute, brightness, color, stabilize, normalize, denoise |
+| Audio | compress, audio-convert, cut, cut-silence, louder, normalize, denoise, and get, which shows the tags |
 | Images | compress, resize, convert, strip |
-| PDFs | merge, compress, bundle, split, stamp, lock, rip, form data, form fill, form flatten, optimize, compare |
+| PDFs | merge, compress, bundle, split, ocr, stamp, lock, rip, form data, form fill, form flatten, optimize, compare |
 
-The options are those of [`max images`](images.md) and [`max pdf`](pdf.md). With several files, most actions run once per file, and you can download the results one by one or as a ZIP. Merge and bundle join the files in the order of the list; the arrow moves a file up. Compare needs exactly two PDFs.
+The options are those of [`max video`](media.md), [`max audio`](audio.md), [`max images`](images.md) and [`max pdf`](pdf.md). With several files, most actions run once per file, and you can download the results one by one or as a ZIP. Merge and bundle join the files in the order of the list; the arrow moves a file up. Compare needs exactly two PDFs.
 
-The page doesn't take SVG or TGA files. Use `max images` for those. Video, audio and OCR aren't on the page yet.
+The page doesn't take SVG or TGA files. Use `max images` for those. Joining videos, transcripts, editing tags and organizing music stay in the terminal and the dashboard: they read or change files on this computer, or spend your Gemini key.
+
+Video and audio need FFmpeg on the computer (`max config setup-ffmpeg`), and OCR needs [Tesseract](pdf.md).
+
+### Long jobs
+
+Video, audio and OCR run one at a time, below normal priority, so the computer stays usable. The page says how many jobs are ahead of yours. Photos and other PDFs don't wait behind them.
+
+You can lock your phone while the computer works. Open the page again and it shows where the job is; so does a reload in the same tab. **Stop** ends the work at once. So does stopping Max, so leave it running until the job ends.
+
+Videos and sound play on the page when your browser knows the format. MP4 and MP3 play everywhere.
 
 ## On your phone
 

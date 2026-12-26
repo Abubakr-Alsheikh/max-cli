@@ -269,6 +269,7 @@ GROUP = Group(
         ),
         Action(
             group="pdf",
+            surfaces=WITH_WEB,
             name="ocr",
             guide=(
                 "Use for: getting the text out of a scanned PDF, which has no text "

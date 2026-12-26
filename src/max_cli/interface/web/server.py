@@ -8,7 +8,6 @@ pairing. Changing that order opens the page to other websites.
 import json
 import logging
 import re
-import shutil
 import socket
 import sys
 import threading
@@ -16,7 +15,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from socketserver import TCPServer
-from typing import Any, Callable, Optional
+from typing import IO, Any, Callable, Optional
 from urllib.parse import parse_qs, quote, urlsplit
 
 from max_cli.common.exceptions import MaxError, ResourceNotFoundError, ValidationError
@@ -37,6 +36,8 @@ MAX_JSON_BYTES = 256 * 1024
 # answer. Above it the connection closes.
 DRAIN_BYTES = 1024 * 1024
 CLEAN_EVERY_SECONDS = 60 * 60
+# One range, as players ask for: "bytes=0-1", "bytes=500-" or "bytes=-500".
+RANGE = re.compile(r"bytes=([0-9]{0,15})-([0-9]{0,15})")
 BODY_LENGTH = re.compile(r"[0-9]{1,15}")
 
 STATIC_FOLDER = Path(__file__).parent / "static"
@@ -54,6 +55,17 @@ SHOWN_TYPES = {
     ".webp": "image/webp",
     ".gif": "image/gif",
     ".avif": "image/avif",
+    ".mp4": "video/mp4",
+    ".m4v": "video/mp4",
+    ".webm": "video/webm",
+    ".mov": "video/quicktime",
+    ".mp3": "audio/mpeg",
+    ".m4a": "audio/mp4",
+    ".aac": "audio/aac",
+    ".wav": "audio/wav",
+    ".flac": "audio/flac",
+    ".ogg": "audio/ogg",
+    ".opus": "audio/ogg",
 }
 DOWNLOAD_TYPE = "application/octet-stream"
 
@@ -271,10 +283,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def create_job(self) -> None:
         self._json()
-        self._reply(self.server.jobs.create().to_dict(), 201)
+        self._reply_job(self.server.jobs.create(), 201)
 
     def show_job(self, job_id: str) -> None:
-        self._reply(self._job(job_id).to_dict())
+        self._reply_job(self._job(job_id))
 
     def delete_job(self, job_id: str) -> None:
         self.server.jobs.remove(self._job(job_id))
@@ -321,13 +333,16 @@ class Handler(BaseHTTPRequestHandler):
         if not all(type(number) is int for number in files):
             raise ValidationError("The form isn't filled in right.")
         self.server.jobs.start(job, str(data.get("action", "")), values, files)
-        self._reply(job.to_dict(), 202)
+        self._reply_job(job, 202)
 
     def stop_job(self, job_id: str) -> None:
         self._json()
         job = self._job(job_id)
         self.server.jobs.stop(job)
-        self._reply(job.to_dict())
+        self._reply_job(job)
+
+    def _reply_job(self, job: Job, status: int = 200) -> None:
+        self._reply({**job.to_dict(), "ahead": self.server.jobs.ahead(job)}, status)
 
     def send_result(self, job_id: str, number: str) -> None:
         results = self._job(job_id).results
@@ -342,13 +357,31 @@ class Handler(BaseHTTPRequestHandler):
             raise ResourceNotFoundError("This result is gone.") from None
         with source:
             place = "inline" if view else "attachment"
+            size = path.stat().st_size
+            headers = {
+                "Accept_Ranges": "bytes",
+                "Content_Disposition": f"{place}; filename*=UTF-8''{quote(path.name)}",
+            }
+            status, first, length = 200, 0, size
+            wanted = _range(self.headers.get("Range"), size)
+            if wanted is not None:
+                first, length = wanted
+                status = 206 if length else 416
+                last = f"{first}-{first + length - 1}" if length else "*"
+                headers["Content_Range"] = f"bytes {last}/{size}"
             self._headers(
-                200,
-                shown if view and shown else DOWNLOAD_TYPE,
-                path.stat().st_size,
-                Content_Disposition=f"{place}; filename*=UTF-8''{quote(path.name)}",
+                status, shown if view and shown else DOWNLOAD_TYPE, length, **headers
             )
-            shutil.copyfileobj(source, self.wfile, CHUNK_BYTES)
+            source.seek(first)
+            self._copy(source, length)
+
+    def _copy(self, source: IO[bytes], length: int) -> None:
+        while length:
+            chunk = source.read(min(length, CHUNK_BYTES))
+            if not chunk:
+                raise ConnectionError("The file got shorter while it was sent.")
+            self.wfile.write(chunk)
+            length -= len(chunk)
 
     def _job(self, job_id: str) -> Job:
         return self.server.jobs.get(job_id)
@@ -366,6 +399,22 @@ class _Body:
         chunk: bytes = self._source.read(size)
         self._on_read(len(chunk))
         return chunk
+
+
+def _range(header: Optional[str], size: int) -> Optional[tuple[int, int]]:
+    """The first byte and the length a Range header asks for. A length of 0
+    when the file doesn't reach that far; None to send the whole file."""
+    match = RANGE.fullmatch(header or "")
+    if not match or match.groups() == ("", ""):
+        return None
+    start, end = match.groups()
+    if not start:
+        length = min(int(end), size)
+        return size - length, length
+    first, last = int(start), min(int(end or size), size - 1)
+    if end and int(end) < first:
+        return None
+    return first, max(0, last - first + 1)
 
 
 def _route(method: str, path: str) -> tuple[str, dict[str, Any]]:

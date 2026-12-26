@@ -127,7 +127,7 @@ max ai chat
 | `max queue` | Watch and control background jobs | `max queue status` | [Queue](docs/commands/queue.md) |
 | `max tools` | QR code for a link, clipboard helpers | `max tools share http://192.168.1.20:8000` | [Tools](docs/commands/tools.md) |
 | `max config` | AI keys, defaults, FFmpeg | `max config setup` | [Config](docs/commands/config.md) |
-| `max serve` | The image and PDF tools as a page in your browser, or on your phone | `max serve --lan` | [Serve](docs/commands/serve.md) |
+| `max serve` | The video, audio, image and PDF tools as a page in your browser, or on your phone | `max serve --lan` | [Serve](docs/commands/serve.md) |
 | `max skill` | Teach Claude Code, Codex and other AI agents to use Max | `max skill install` | [Skill](docs/commands/skill.md) |
 | `max dashboard` | The terminal dashboard (a bare `max` opens it too) | `max` | [Dashboard](docs/commands/dashboard.md) |
 | `max plugins` | List, inspect, enable and disable plugins | `max plugins list` | [Plugins](#plugins) |

@@ -1,8 +1,9 @@
-/* The dashboard's max-cyber colours (interface/tui/theme.py). */
+/* Blue for what you can act on, orange for what's active or in focus: the
+   dashboard's colours (interface/tui/theme.py). */
 :root {
-  --page: #050914; --card: #0f1a2e; --raised: #16233d; --line: #1e3354;
-  --text: #e2e8f0; --dim: #8fa0c2; --cyan: #22d3ee; --magenta: #e879f9;
-  --violet: #a78bfa; --bad: #fb7185; --good: #34d399;
+  --page: #020617; --card: #0f172a; --raised: #1e293b; --line: #334155;
+  --text: #e2e8f0; --dim: #94a3b8; --blue: #3b82f6; --blue-text: #60a5fa;
+  --orange: #f97316; --bad: #fb7185; --good: #34d399;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -15,9 +16,9 @@ header { margin-bottom: 24px; }
 header p { margin: 4px 0 0; color: var(--dim); }
 h1, h2, .file-size, .size { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; }
 h1 { margin: 0; font-size: 20px; letter-spacing: .06em; }
-h2 { margin: 0; font-size: 14px; letter-spacing: .1em; text-transform: uppercase; color: var(--cyan); }
+h2 { margin: 0; font-size: 14px; letter-spacing: .1em; text-transform: uppercase; color: var(--blue-text); }
 h2:focus { outline: none; }
-.mark { color: var(--magenta); }
+.mark { color: var(--orange); }
 .dim { color: var(--dim); }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 20px; margin-bottom: 16px; }
 .card > p { margin: 8px 0 0; }
@@ -29,20 +30,20 @@ button {
   min-height: 44px; padding: 8px 16px; cursor: pointer; background: var(--raised);
   border: 1px solid var(--line); border-radius: 6px;
 }
-button:hover { border-color: var(--violet); }
+button:hover { border-color: var(--orange); }
 button:disabled { opacity: .5; cursor: default; }
-button.primary { background: var(--cyan); border-color: var(--cyan); color: #050914; font-weight: 600; min-width: 120px; }
+button.primary { background: var(--blue); border-color: var(--blue); color: var(--page); font-weight: 600; min-width: 120px; }
 button.quiet { background: none; border-color: transparent; color: var(--dim); min-height: 32px; padding: 4px 8px; }
 button.quiet:hover { color: var(--text); border-color: var(--line); }
-:focus-visible, .drop:focus-within { outline: 2px solid var(--violet); outline-offset: 2px; }
+:focus-visible, .drop:focus-within { outline: 2px solid var(--orange); outline-offset: 2px; }
 
 .drop {
   display: flex; flex-direction: column; align-items: center; justify-content: center;
-  min-height: 120px; margin-top: 12px; cursor: pointer; text-align: center;
+  min-height: 120px; margin-top: 12px; padding: 0 16px; cursor: pointer; text-align: center;
   border: 1px dashed var(--line); border-radius: 8px; color: var(--dim);
 }
 .drop strong { color: var(--text); }
-.drop:hover, .drop.over { border-color: var(--cyan); background: var(--raised); }
+.drop:hover, .drop.over { border-color: var(--orange); background: var(--raised); }
 .drop input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 
 .files, .results, .problems { list-style: none; margin: 0; padding: 0; }
@@ -54,7 +55,7 @@ button.quiet:hover { color: var(--text); border-color: var(--line); }
 
 .actions { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin-top: 12px; }
 .actions button { text-align: left; }
-.actions button[aria-pressed="true"] { border-color: var(--cyan); color: var(--cyan); }
+.actions button[aria-pressed="true"] { border-color: var(--orange); color: var(--orange); }
 
 .fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; margin-top: 16px; }
 .field label { display: block; font-weight: 600; }
@@ -65,7 +66,7 @@ button.quiet:hover { color: var(--text); border-color: var(--line); }
 }
 .field textarea { min-height: 96px; }
 .field.check label { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
-.field.check input { width: 20px; height: 20px; accent-color: var(--cyan); }
+.field.check input { width: 20px; height: 20px; accent-color: var(--orange); }
 .field.check small { margin-top: 0; }
 details { margin-top: 16px; }
 summary { cursor: pointer; color: var(--dim); min-height: 32px; }
@@ -78,10 +79,13 @@ summary { cursor: pointer; color: var(--dim); min-height: 32px; }
 .results img { display: block; width: 72px; height: 72px; object-fit: contain; background: var(--page); border-radius: 4px; }
 .results a:not(.preview) {
   display: inline-flex; align-items: center; min-height: 44px; padding: 8px 16px;
-  color: var(--cyan); border: 1px solid var(--cyan); border-radius: 6px; text-decoration: none;
+  color: var(--blue-text); border: 1px solid var(--blue); border-radius: 6px; text-decoration: none;
 }
 .results a:not(.preview):hover { background: var(--raised); }
+.results video, .results audio { flex-basis: 100%; width: 100%; max-height: 420px; background: var(--page); border-radius: 4px; }
 .saved { color: var(--good); }
 dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin: 0; }
 dt { color: var(--dim); }
 dd { margin: 0; overflow-wrap: anywhere; }
+
+.results .name { min-width: 14ch; }

@@ -1,4 +1,4 @@
-"""`max serve`: Max's image and PDF tools as a page in the browser."""
+"""`max serve`: Max's file tools as a page in the browser."""
 
 import sys
 import threading
@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from max_cli.interface.web.server import WebServer
 
 app = typer.Typer(
-    help="Use the image and PDF tools in your browser.",
+    help="Use the video, audio, image and PDF tools in your browser.",
     invoke_without_command=True,
 )
 
@@ -60,10 +60,10 @@ def serve(
         " wrong one. Turns on --lan.",
     ),
 ) -> None:
-    """Open Max's image and PDF tools as a page in your browser.
+    """Open Max's video, audio, image and PDF tools as a page in your browser.
 
-    Only this computer can reach the page, unless you add --lan. Max works on copies, and deletes
-    them when you stop it with Ctrl+C.
+    Only this computer can reach the page, unless you add --lan. Max works on
+    copies, and deletes them when you stop it with Ctrl+C.
     """
     if ctx.invoked_subcommand is not None:
         return

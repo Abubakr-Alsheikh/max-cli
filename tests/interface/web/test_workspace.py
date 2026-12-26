@@ -34,7 +34,9 @@ def test_names_are_made_safe(sent, stored):
     assert workspace.clean_name(sent) == stored
 
 
-@pytest.mark.parametrize("name", ["a.svg", "a.exe", "a", "a.mp4", "a.pdf.html"])
+@pytest.mark.parametrize(
+    "name", ["a.svg", "a.exe", "a", "a.m3u8", "a.txt", "a.pdf.html"]
+)
 def test_other_types_are_refused(name):
     with pytest.raises(ValidationError):
         workspace.accepted_kind(name)
@@ -94,3 +96,42 @@ def test_the_sweep_takes_only_old_job_folders():
 
     assert not old.exists()
     assert kept.exists() and fresh.exists() and other.exists()
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"\0\0\0\x20ftypisom",
+        b"\x1aE\xdf\xa3",
+        b"RIFF1234AVI ",
+        b"RIFF1234WAVE",
+        b"\xff\xfb\x90",
+        b"OggS",
+        b"fLaC",
+        b"ID3\x04\0\0\0\0\0\x02xx\0\0\xff\xfb",
+    ],
+)
+def test_media_files_pass(tmp_path, content):
+    path = tmp_path / "a.mp3"
+    path.write_bytes(content)
+    workspace.check_content(path, "audio")
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"#EXTM3U\nfile:///etc/passwd",
+        b"ffconcat version 1.0\nfile /etc/passwd",
+        b"ID3\x04\0\0\0\0\0\0#EXTM3U\n",  # FFmpeg skips the tag
+        b"ID3\x04\0\0\0\0\0\x02xx\0\0#EXTM3U\n",
+        b"RIFF1234WEBP",
+        b"<?xml",
+        b"\xff",
+        b"",
+    ],
+)
+def test_a_playlist_is_no_video(tmp_path, content):
+    path = tmp_path / "a.mp4"
+    path.write_bytes(content)
+    with pytest.raises(ValidationError):
+        workspace.check_content(path, "video")

@@ -8,9 +8,11 @@ folder, because PDF libraries print to stdout.
 
 import json
 import logging
+import os
 import re
 import shutil
 import sys
+import threading
 import time
 import zipfile
 from pathlib import Path
@@ -21,12 +23,16 @@ from max_cli.core.catalog import get_action
 from max_cli.core.catalog.activity import record
 from max_cli.core.catalog.runner import coerce_args, run_action
 from max_cli.core.catalog.spec import Action
+from max_cli.core.engines.background_worker import lower_priority
 from max_cli.core.operations.result import ActionResult
+from max_cli.interface.web.process_tree import end_tree
 
 logger = logging.getLogger(__name__)
 
 OUTCOME_FILE = "outcome.json"
 ALL_RESULTS_FILE = "max-results.zip"
+# Above this the ZIP, a second copy of each result, costs too much disk.
+MAX_ZIP_BYTES = 1_000_000_000
 
 
 def without_folder(text: str, folder: Path) -> str:
@@ -117,10 +123,15 @@ def run(folder: Path, action_id: str, runs: list[dict[str, Any]]) -> dict[str, A
         sizes += [size for _ in outputs]
         messages.append(result.message)
         fields.update(
-            {str(k): str(v) for k, v in (result.details.get("fields") or {}).items()}
+            {
+                str(name): str(value)
+                for part in ("fields", "tags", "stream")
+                for name, value in (result.details.get(part) or {}).items()
+                if value not in (None, "")
+            }
         )
         notes += [str(note) for note in result.details.get("differences") or []]
-    if len(files) > 1:
+    if len(files) > 1 and sum(path.stat().st_size for path in files) < MAX_ZIP_BYTES:
         _zip_all(files, folder / ALL_RESULTS_FILE)
     return {
         "ok": bool(messages),
@@ -134,9 +145,24 @@ def run(folder: Path, action_id: str, runs: list[dict[str, Any]]) -> dict[str, A
     }
 
 
+def _end_with(server_pid: int) -> None:
+    """End this process and the FFmpeg it started when the server is gone:
+    closing the terminal ends the server without a word to its jobs."""
+    import psutil
+
+    try:
+        psutil.Process(server_pid).wait()
+    except psutil.Error:
+        logger.info("The server had ended already")
+    end_tree(os.getpid())
+
+
 def main() -> None:
     logging.basicConfig(stream=sys.stderr)
     request = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+    threading.Thread(target=_end_with, args=(request["server"],), daemon=True).start()
+    if request["slow"]:
+        lower_priority()
     folder = Path(request["folder"])
     outcome = run(folder, request["action"], request["runs"])
     atomic_write_json(folder / OUTCOME_FILE, outcome)

@@ -4,6 +4,7 @@ The page never names a path: it sends the numbers of the files it uploaded.
 Params that choose where a result goes don't appear, and are refused.
 """
 
+import math
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -143,6 +144,8 @@ def _check_limits(action: Action, args: Mapping[str, Any]) -> None:
         value = args.get(param.name)
         if not isinstance(value, (int, float)) or isinstance(value, bool):
             continue
+        if not math.isfinite(value):  # "nan" passes any comparison below
+            raise ValidationError(f"{_words(param.name)} must be a number.")
         if param.minimum is not None and value < param.minimum:
             raise ValidationError(
                 f"{_words(param.name)} must be at least {param.minimum}."

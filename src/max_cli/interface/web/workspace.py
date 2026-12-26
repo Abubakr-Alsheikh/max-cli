@@ -14,7 +14,7 @@ import unicodedata
 from pathlib import Path, PurePosixPath
 
 from max_cli.common.exceptions import ValidationError
-from max_cli.common.file_kinds import IMAGE, PDF, kind_of
+from max_cli.common.file_kinds import AUDIO, IMAGE, PDF, VIDEO, kind_of
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +33,7 @@ SPACE_PER_BYTE = 2  # room for the upload and a result as large
 # SVG can point at other files, which the program drawing it may read.
 # TGA has no signature to check.
 REFUSED_SUFFIXES = frozenset({".svg", ".tga"})
-ACCEPTED_KINDS = (IMAGE, PDF)
+ACCEPTED_KINDS = (IMAGE, PDF, VIDEO, AUDIO)
 SIGNATURE_BYTES = 1024
 # How each image type starts. Pillow goes by a file's content and not its
 # name, and it hands PostScript to Ghostscript: let only these through.
@@ -50,6 +50,22 @@ IMAGE_STARTS = (
 WEBP_MARKS = (b"RIFF", b"WEBP")  # at bytes 0 and 8
 HEIF_MARK = b"ftyp"  # AVIF and HEIC, at byte 4
 PDF_MARK = b"%PDF-"
+# Video and audio files, by their first bytes. FFmpeg goes by content too: a
+# text file named song.mp3 can be a playlist that points at other files.
+MEDIA_STARTS = (
+    b"\x1aE\xdf\xa3",  # MKV, WebM
+    b"FLV",
+    b"\x30\x26\xb2\x75",  # WMV, WMA
+    b"fLaC",
+    b"OggS",
+)
+RIFF_TYPES = (b"AVI ", b"WAVE")  # at byte 8
+MP4_MARKS = (b"ftyp", b"moov", b"mdat", b"wide", b"free", b"skip")  # at byte 4
+ID3_MARK = b"ID3"
+ID3_HEADER_BYTES = 10
+
+
+ARTICLES = {IMAGE: "an image", VIDEO: "a video", AUDIO: "an audio file"}
 
 
 def web_root() -> Path:
@@ -85,8 +101,37 @@ def accepted_kind(name: str) -> str:
     path = Path(name)
     kind = kind_of(path)
     if kind not in ACCEPTED_KINDS or path.suffix in REFUSED_SUFFIXES:
-        raise ValidationError(f"{name}: the page takes images and PDFs, not this type.")
+        raise ValidationError(
+            f"{name}: the page takes video, audio, images and PDFs, not this type."
+        )
     return kind
+
+
+def _is_media(path: Path, head: bytes) -> bool:
+    if head.startswith(ID3_MARK):
+        head = _after_id3(path, head)
+    return (
+        head.startswith(MEDIA_STARTS)
+        or (head[:4] == b"RIFF" and head[8:12] in RIFF_TYPES)
+        or head[4:8] in MP4_MARKS
+        or _is_audio_frame(head)
+    )
+
+
+def _is_audio_frame(head: bytes) -> bool:
+    """MP3 and AAC start with eleven set bits."""
+    return len(head) > 1 and head[0] == 0xFF and head[1] & 0xE0 == 0xE0
+
+
+def _after_id3(path: Path, head: bytes) -> bytes:
+    """What follows the ID3 tag and its padding: FFmpeg skips the tag, then
+    looks at the rest."""
+    size = 0
+    for byte in head[6:ID3_HEADER_BYTES]:  # seven bits a byte
+        size = size << 7 | byte & 0x7F
+    with path.open("rb") as handle:
+        handle.seek(ID3_HEADER_BYTES + size)
+        return handle.read(SIGNATURE_BYTES).lstrip(b"\0")
 
 
 def check_content(path: Path, kind: str) -> None:
@@ -95,14 +140,16 @@ def check_content(path: Path, kind: str) -> None:
         head = handle.read(SIGNATURE_BYTES)
     if kind == PDF:
         fits = PDF_MARK in head
-    else:
+    elif kind == IMAGE:
         fits = (
             head.startswith(IMAGE_STARTS)
             or (head[:4], head[8:12]) == WEBP_MARKS
             or head[4:8] == HEIF_MARK
         )
+    else:
+        fits = _is_media(path, head)
     if not fits:
-        wanted = "a PDF" if kind == PDF else "an image Max can read"
+        wanted = "a PDF" if kind == PDF else f"{ARTICLES[kind]} Max can read"
         raise ValidationError(f"The content isn't {wanted}.")
 
 
