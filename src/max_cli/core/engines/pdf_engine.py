@@ -1,8 +1,12 @@
+import html
 from pathlib import Path
 from typing import Any
 
 # inspect_pdf looks for text on this many pages; none means a scan.
 TEXT_CHECK_PAGES = 3
+POINTS_PER_INCH = 72
+STAMP_FONT_SIZE = 60
+STAMP_WIDTH = 0.9  # of the page
 
 
 def find_pdfs(folder: Path) -> list[Path]:
@@ -73,40 +77,24 @@ class PDFEngine:
         except Exception as exc:
             raise ValueError(f"Could not open PDF: {input_path.name}") from exc
 
-        page_count = len(doc)
-        img_list = []
-
-        for page_index in range(page_count):
-            page = doc.load_page(page_index)
-
-            pix = page.get_pixmap(dpi=dpi)
-
-            img_data = pix.tobytes("ppm")
-            img = Image.open(io.BytesIO(img_data))
-
-            if img.mode != "RGB":
-                img = img.convert("RGB")  # type: ignore[assignment]
-
-            img_list.append(img)
-
-        doc.close()
-
-        if not img_list:
-            raise ValueError(f"PDF '{input_path.name}' was empty or could not be read.")
-
-        try:
-            img_list[0].save(
-                output_path,
-                "PDF",
-                resolution=float(dpi),
-                save_all=True,
-                append_images=img_list[1:],
-                quality=quality,
-                optimize=True,
-            )
-        except Exception as e:
-            raise RuntimeError(f"Failed to save compressed PDF: {e}") from e
-
+        # One page at a time: a long PDF's pages don't fit in memory together.
+        with doc, fitz.open() as compressed:
+            for page in doc:
+                pix = page.get_pixmap(dpi=dpi, alpha=False)
+                picture = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+                jpeg = io.BytesIO()
+                picture.save(jpeg, "JPEG", quality=quality, optimize=True)
+                points = POINTS_PER_INCH / dpi
+                new_page = compressed.new_page(
+                    width=pix.width * points, height=pix.height * points
+                )
+                new_page.insert_image(new_page.rect, stream=jpeg.getvalue())
+            page_count = len(compressed)
+            if not page_count:
+                raise ValueError(
+                    f"PDF '{input_path.name}' was empty or could not be read."
+                )
+            compressed.save(output_path, garbage=3, deflate=True)
         return page_count
 
     def bundle_pdfs(
@@ -323,29 +311,32 @@ class PDFEngine:
         opacity: float = 0.3,
         rotation: int = 45,
     ) -> None:
-        """
-        Overlays text on the center of every page.
-        """
+        """Lay the text over the centre of every page. It wraps and shrinks to
+        fit the page, in any script."""
         import fitz
 
-        doc = fitz.open(input_path)
-
-        for page in doc:
-            rect = page.rect
-            center = fitz.Point(rect.width / 2, rect.height / 2)
-
-            page.insert_text(
-                center,
-                text,
-                fontsize=60,
-                fontname="helv",
-                color=(0.5, 0.5, 0.5),
-                fill_opacity=opacity,
-                rotate=0,
-            )
-
-        doc.save(output_path)
-        doc.close()
+        longest_word = max((len(word) for word in text.split()), default=1)
+        with fitz.open(input_path) as doc:
+            for page in doc:
+                width = page.rect.width * STAMP_WIDTH
+                font_size = min(STAMP_FONT_SIZE, width / longest_word)
+                content = (
+                    f'<div style="font-family: sans-serif; font-size: {font_size}px;'
+                    ' text-align: center; color: #808080">'
+                    f"{html.escape(text)}</div>"
+                )
+                left = page.rect.x0 + (page.rect.width - width) / 2
+                box = fitz.Rect(left, page.rect.y0, left + width, page.rect.y1)
+                # The text goes to the top of its box: measure it on a spare
+                # page, then move the box down to centre it.
+                with fitz.open() as spare:
+                    trial = spare.new_page(
+                        width=page.rect.width, height=page.rect.height
+                    )
+                    room, _ = trial.insert_htmlbox(trial.rect & box, content)
+                box.y0 += max(0, room) / 2
+                page.insert_htmlbox(box, content, opacity=opacity)
+            doc.save(output_path)
 
     def set_password(self, input_path: Path, output_path: Path, password: str) -> None:
         """
@@ -484,17 +475,17 @@ class PDFEngine:
         if not input_path.exists():
             raise FileNotFoundError(f"File not found: {input_path}")
 
-        doc = fitz.open(input_path)
-
-        for page in doc:
-            widgets = page.widgets()
-            for widget in widgets:
-                if widget.field_name and widget.field_name in field_values:
-                    widget.field_value = field_values[widget.field_name]
-                    widget.update()
-
-        doc.save(output_path)
-        doc.close()
+        with fitz.open(input_path) as doc:
+            missing = set(field_values)
+            for page in doc:
+                for widget in page.widgets():
+                    if widget.field_name in field_values:
+                        widget.field_value = field_values[widget.field_name]
+                        widget.update()
+                        missing.discard(widget.field_name)
+            if missing:
+                raise ValueError(f"The form has no field {', '.join(sorted(missing))}.")
+            doc.save(output_path)
 
     def flatten_form(self, input_path: Path, output_path: Path) -> None:
         """
@@ -505,20 +496,9 @@ class PDFEngine:
         if not input_path.exists():
             raise FileNotFoundError(f"File not found: {input_path}")
 
-        doc = fitz.open(input_path)
-
-        for page in doc:
-            widgets = page.widgets()
-            for widget in widgets:
-                if widget.field_type in (
-                    fitz.PDF_WIDGET_TYPE_TEXT,
-                    fitz.PDF_WIDGET_TYPE_CHECKBOX,
-                    fitz.PDF_WIDGET_TYPE_RADIOBUTTON,
-                ):
-                    widget.field_flags = fitz.PDF_FIELD_IS_READONLY
-
-        doc.save(output_path)
-        doc.close()
+        with fitz.open(input_path) as doc:
+            doc.bake(annots=False, widgets=True)
+            doc.save(output_path)
 
     def optimize_pdf(
         self,
@@ -607,7 +587,13 @@ class PDFEngine:
             pix1 = page1.get_pixmap()
             pix2 = page2.get_pixmap()
 
-            if pix1.width != pix2.width or pix1.height != pix2.height:
+            if (pix1.width, pix1.height) == (pix2.width, pix2.height):
+                # Scans hold no text: only the picture tells them apart.
+                if text1 == text2 and pix1.samples != pix2.samples:
+                    result["pages_equal"] = False
+                    result["differences"].append(f"Page {i + 1}: Looks different")
+            else:
+                result["pages_equal"] = False
                 result["differences"].append(
                     f"Page {i + 1}: Dimensions differ ({pix1.width}x{pix1.height} vs {pix2.width}x{pix2.height})"
                 )

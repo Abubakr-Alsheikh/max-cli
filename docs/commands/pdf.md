@@ -128,7 +128,7 @@ Print a text watermark across the center of every page.
 max pdf stamp TARGET [TEXT] [-o OUTPUT]
 ```
 
-`TEXT` defaults to `DRAFT`. Without `-o`, Max writes `<name>_stamped.pdf`. `stamp` takes one PDF at a time.
+`TEXT` defaults to `DRAFT`. It goes over the middle of each page, wraps when it's long, and can be in any script, Arabic and Chinese included. Without `-o`, Max writes `<name>_stamped.pdf`. `stamp` takes one PDF at a time.
 
 **Options:**
 

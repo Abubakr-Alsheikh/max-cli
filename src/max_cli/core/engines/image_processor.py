@@ -24,6 +24,7 @@ SVG_MIN_SIDE = 1024
 OUTPUT_FORMATS: dict[str, tuple[str, str, bool]] = {
     "jpg": ("JPEG", ".jpg", False),
     "jpeg": ("JPEG", ".jpg", False),
+    "jfif": ("JPEG", ".jpg", False),
     "png": ("PNG", ".png", True),
     "webp": ("WEBP", ".webp", True),
     "avif": ("AVIF", ".avif", True),
@@ -33,6 +34,7 @@ OUTPUT_FORMATS: dict[str, tuple[str, str, bool]] = {
     "tif": ("TIFF", ".tif", True),
     "ico": ("ICO", ".ico", True),
 }
+MAX_PIXELS = 200_000_000  # a resize above this fills the memory (600 MB)
 FALLBACK_FORMAT = "png"  # for sources Max reads but doesn't write (SVG, PSD ...)
 LOSSY_FORMATS = frozenset({"JPEG", "WEBP", "AVIF"})
 # Fitting a size: the lowest quality tried before the picture shrinks, how
@@ -346,6 +348,12 @@ class ImageEngine:
                     img.thumbnail((max_dim, max_dim), resample=LANCZOS)
 
             if new_size:
+                new_size = (max(1, new_size[0]), max(1, new_size[1]))
+                if new_size[0] * new_size[1] > MAX_PIXELS:
+                    raise ProcessingError(
+                        f"{new_size[0]} x {new_size[1]} pixels is too large."
+                        " Choose a smaller size."
+                    )
                 img = img.resize(new_size, resample=LANCZOS)
 
             # --- 2. Format Determination ---
