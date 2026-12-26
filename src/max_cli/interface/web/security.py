@@ -11,11 +11,11 @@ import secrets
 import threading
 import time
 from email.message import Message
-from http.cookies import CookieError, SimpleCookie
 from typing import Optional
 
 from max_cli.common.exceptions import MaxError
 
+HTTP_PORT = 80
 CODE_BYTES = 16  # 128 bits: can't be guessed
 CODE_SECONDS = 10 * 60
 SESSION_SECONDS = 12 * 60 * 60
@@ -50,7 +50,10 @@ class Access:
     """The one-time code, the open sessions, and the checks on each request."""
 
     def __init__(self, port: int, hosts: tuple[str, ...]) -> None:
-        self._hosts = frozenset(f"{host}:{port}" for host in hosts)
+        names = {f"{host}:{port}" for host in hosts}
+        if port == HTTP_PORT:  # browsers leave the usual port out
+            names.update(hosts)
+        self._hosts = frozenset(names)
         # Browsers send a cookie to every port of a host: name it by port.
         self.cookie_name = f"max_session_{port}"
         self._lock = threading.Lock()
@@ -124,10 +127,10 @@ def _same(given: str, expected: str) -> bool:
 
 
 def _cookie(header: Optional[str], name: str) -> str:
-    if not header:
-        return ""
-    try:
-        morsel = SimpleCookie(header).get(name)
-    except CookieError:
-        return ""
-    return morsel.value if morsel else ""
+    """One cookie's value, or "". SimpleCookie drops them all when one is odd,
+    and other programs on this computer share its cookies with Max."""
+    for part in (header or "").split(";"):
+        cookie_name, _, value = part.partition("=")
+        if cookie_name.strip() == name:
+            return value.strip()
+    return ""

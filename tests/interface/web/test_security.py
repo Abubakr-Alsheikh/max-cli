@@ -126,3 +126,20 @@ def test_another_site_cannot_read_either(access):
     for headers in ({"Sec_Fetch_Site": "cross-site"}, {"Origin": "http://evil"}):
         with pytest.raises(AccessDenied):
             access.check_origin(_headers(**headers), HOST, changes=False)
+
+
+@pytest.mark.parametrize(
+    "other", ['prefs={"a":1}', "a=b c", "a@b=1", "flag", 'open="x', "caf\u00e9=1"]
+)
+def test_another_programs_cookie_changes_nothing(access, other):
+    """Every program on 127.0.0.1 shares its cookies."""
+    session = _session(access.pair(access.new_code()))
+    access.check_session(f"{other}; {session}")
+    access.check_session(f"{session}; {other}")
+
+
+def test_port_80_goes_without_saying():
+    access = Access(80, ("127.0.0.1",))
+    assert access.check_host(["127.0.0.1"]) == "127.0.0.1"
+    with pytest.raises(AccessDenied):
+        Access(8710, ("127.0.0.1",)).check_host(["127.0.0.1"])

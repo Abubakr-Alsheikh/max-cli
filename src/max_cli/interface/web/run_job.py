@@ -15,6 +15,7 @@ import sys
 import threading
 import time
 import zipfile
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Optional
 
@@ -30,6 +31,8 @@ from max_cli.interface.web.process_tree import end_tree
 logger = logging.getLogger(__name__)
 
 OUTCOME_FILE = "outcome.json"
+FILE_CONTENTS = ("fields", "tags", "stream")  # details the page shows
+FORM_VALUES = "field"  # pdf form-fill
 ALL_RESULTS_FILE = "max-results.zip"
 # Above this the ZIP, a second copy of each result, costs too much disk.
 MAX_ZIP_BYTES = 1_000_000_000
@@ -37,7 +40,10 @@ MAX_ZIP_BYTES = 1_000_000_000
 
 def without_folder(text: str, folder: Path) -> str:
     """`text` with paths in the job's folder cut down to the file's name."""
-    return re.sub(re.escape(str(folder)) + r"(?:[\\/]\d+(?=[\\/]|$))?[\\/]?", "", text)
+    # Some libraries quote a path, which doubles its backslashes.
+    parts = [re.escape(part) for part in re.split(r"[\\/]+", str(folder))]
+    inside = r"[\\/]+".join(parts)
+    return re.sub(inside + r"(?:[\\/]+\d+(?=[\\/]|$))?[\\/]*", "", text)
 
 
 def _run_one(action: Action, raw_args: dict[str, Any]) -> tuple[ActionResult, str]:
@@ -51,10 +57,19 @@ def _run_one(action: Action, raw_args: dict[str, Any]) -> tuple[ActionResult, st
     except Exception as e:  # the edge of this process: the page shows the text
         logger.exception("%s failed", action.id)
         error = str(e) or type(e).__name__
+    # What a form holds stays out of the log: the job's copies are deleted.
+    logged = result and replace(
+        result,
+        details={
+            name: value
+            for name, value in result.details.items()
+            if name not in FILE_CONTENTS
+        },
+    )
     record(
         action,
-        args,
-        result,
+        {name: value for name, value in args.items() if name != FORM_VALUES},
+        logged,
         error=error,
         seconds=time.monotonic() - started,
         via="web",
@@ -122,14 +137,17 @@ def run(folder: Path, action_id: str, runs: list[dict[str, Any]]) -> dict[str, A
         size = source.stat().st_size if source and len(outputs) == 1 else None
         sizes += [size for _ in outputs]
         messages.append(result.message)
+        owner = f"{name}: " if len(runs) > 1 and name else ""
         fields.update(
             {
-                str(name): str(value)
-                for part in ("fields", "tags", "stream")
-                for name, value in (result.details.get(part) or {}).items()
+                f"{owner}{key}": str(value)
+                for part in FILE_CONTENTS
+                for key, value in (result.details.get(part) or {}).items()
                 if value not in (None, "")
             }
         )
+        if result.details.get("over_size"):
+            notes.append(f"{name or 'A result'} is still over the size you asked for.")
         notes += [str(note) for note in result.details.get("differences") or []]
     if len(files) > 1 and sum(path.stat().st_size for path in files) < MAX_ZIP_BYTES:
         _zip_all(files, folder / ALL_RESULTS_FILE)

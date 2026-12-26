@@ -70,7 +70,10 @@ function addFiles(list) {
   for (const source of chosen.slice(0, room)) {
     const file = { name: source.name, size: source.size, status: "0%" };
     state.files.push(file);
-    if (source.size > state.setup.max_upload) {
+    const suffix = (/\.[^.]*$/.exec(source.name) || [""])[0].toLowerCase();
+    if (!state.setup.suffixes.includes(suffix)) {
+      fail(file, "Max's page doesn't take this type");
+    } else if (source.size > state.setup.max_upload) {
       fail(file, `Over the ${sizeText(state.setup.max_upload)} limit`);
     } else {
       upload(file, source);
@@ -325,6 +328,13 @@ async function run(event) {
     return;
   }
   $("results-card").hidden = true;
+  // Players hold on to their file, which the next run replaces.
+  for (const media of document.querySelectorAll("#results video, #results audio")) {
+    media.onerror = null;
+    media.removeAttribute("src");
+    media.load();
+  }
+  $("results").replaceChildren();
   setRunning(true);
   try {
     const job = await state.job;

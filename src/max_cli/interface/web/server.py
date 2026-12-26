@@ -19,7 +19,7 @@ from typing import IO, Any, Callable, Optional
 from urllib.parse import parse_qs, quote, urlsplit
 
 from max_cli.common.exceptions import MaxError, ResourceNotFoundError, ValidationError
-from max_cli.interface.web import forms
+from max_cli.interface.web import forms, workspace
 from max_cli.interface.web.jobs import CHUNK_BYTES, MAX_FILES, Job, Jobs
 from max_cli.interface.web.security import SECURITY_HEADERS, Access, AccessDenied
 
@@ -29,12 +29,16 @@ LOOPBACK = "127.0.0.1"
 LOOPBACK_NAMES = (LOOPBACK, "localhost")
 DEFAULT_PORT = 8710
 DEFAULT_MAX_UPLOAD = "4GB"
-MAX_CONNECTIONS = 32
+MAX_CONNECTIONS = 64
+# One device can't take every place. A browser opens about six.
+MAX_PER_CLIENT = 16
 SOCKET_TIMEOUT_SECONDS = 60
 MAX_JSON_BYTES = 256 * 1024
-# A refused request's body is read up to this size, so the browser gets the
-# answer. Above it the connection closes.
+# A refused request's body is read up to this size before the answer. For a
+# longer one the answer goes first; the rest is thrown away for LINGER_SECONDS,
+# because closing at once can lose the answer on its way.
 DRAIN_BYTES = 1024 * 1024
+LINGER_SECONDS = 5
 CLEAN_EVERY_SECONDS = 60 * 60
 # One range, as players ask for: "bytes=0-1", "bytes=500-" or "bytes=-500".
 RANGE = re.compile(r"bytes=([0-9]{0,15})-([0-9]{0,15})")
@@ -94,7 +98,8 @@ class WebServer(ThreadingHTTPServer):
         self.address = address
         # Called with the address of each browser that gets in.
         self.on_pair: Callable[[str], None] = lambda client: None
-        self._connections = threading.BoundedSemaphore(MAX_CONNECTIONS)
+        self._connections: dict[Any, str] = {}  # each open socket's client
+        self._connections_lock = threading.Lock()
         self._next_clean = time.monotonic() + CLEAN_EVERY_SECONDS
         super().__init__((address, port), Handler)
         hosts = (address,) if self.on_network else LOOPBACK_NAMES
@@ -122,7 +127,16 @@ class WebServer(ThreadingHTTPServer):
         )
 
     def process_request(self, request: Any, client_address: Any) -> None:
-        if not self._connections.acquire(blocking=False):
+        client = client_address[0]
+        with self._connections_lock:
+            clients = list(self._connections.values())
+            full = (
+                len(clients) >= MAX_CONNECTIONS
+                or clients.count(client) >= MAX_PER_CLIENT
+            )
+            if not full:
+                self._connections[request] = client
+        if full:
             self.shutdown_request(request)
             return
         super().process_request(request, client_address)
@@ -131,7 +145,8 @@ class WebServer(ThreadingHTTPServer):
         try:
             super().process_request_thread(request, client_address)
         finally:
-            self._connections.release()
+            with self._connections_lock:
+                self._connections.pop(request, None)
 
     def service_actions(self) -> None:
         if time.monotonic() < self._next_clean:
@@ -144,6 +159,16 @@ class WebServer(ThreadingHTTPServer):
 
     def close(self) -> None:
         self.server_close()
+        with self._connections_lock:
+            connections = list(self._connections)
+        for connection in connections:
+            try:
+                connection.shutdown(socket.SHUT_RDWR)
+                # Windows wakes a thread waiting on the socket only when the
+                # socket itself is closed.
+                socket.close(connection.detach())
+            except OSError:
+                logger.debug("A connection had ended already")
         self.jobs.close()
 
 
@@ -177,7 +202,7 @@ class Handler(BaseHTTPRequestHandler):
         self._started = False  # headers sent: too late for an error answer
         try:
             self._body_left = self._body_length()
-            path = urlsplit(self.path).path
+            path = self._path()
             self._guard(path)
             if self.command == "GET" and path in STATIC_FILES:
                 self._send_static(path)
@@ -193,8 +218,15 @@ class Handler(BaseHTTPRequestHandler):
         except (ConnectionError, socket.timeout):  # the browser went away
             self.close_connection = True
         except Exception:  # the edge of the server: the browser gets no details
-            logger.exception("%s %s failed", self.command, self.path)
+            # %r: a path may hold codes that a terminal obeys.
+            logger.exception("%r %r failed", self.command, self.path)
             self._fail(500, "Something went wrong in Max. The terminal says more.")
+
+    def _path(self) -> str:
+        try:
+            return urlsplit(self.path).path
+        except ValueError:
+            raise ValidationError("The address isn't right.") from None
 
     def _guard(self, path: str) -> None:
         access = self.server.access
@@ -222,7 +254,7 @@ class Handler(BaseHTTPRequestHandler):
         self._body_left = 0
         try:
             data = json.loads(body.decode("utf-8") or "{}")
-        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+        except (ValueError, RecursionError):  # not UTF-8, not JSON, a huge number
             raise ValidationError("The request isn't JSON.") from None
         if not isinstance(data, dict):
             raise ValidationError("The request isn't a JSON object.")
@@ -232,6 +264,8 @@ class Handler(BaseHTTPRequestHandler):
         self, status: int, content_type: str, length: int, **extra: str
     ) -> None:
         self._started = True
+        if self._body_left:  # it would pass for the next request
+            self.close_connection = True
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(length))
@@ -252,11 +286,25 @@ class Handler(BaseHTTPRequestHandler):
         if self._started:
             self.close_connection = True
             return
-        if self._body_left > DRAIN_BYTES:
+        long = self._body_left > DRAIN_BYTES
+        if long:
             self.close_connection = True
         elif self._body_left:
             self.rfile.read(self._body_left)
+            self._body_left = 0
         self._reply({"error": message}, status)
+        if long:
+            self._linger()
+
+    def _linger(self) -> None:
+        self.wfile.flush()
+        ends = time.monotonic() + LINGER_SECONDS
+        try:
+            self.connection.shutdown(socket.SHUT_WR)
+            while time.monotonic() < ends and self.rfile.read1(CHUNK_BYTES):
+                continue
+        except (OSError, socket.timeout):
+            logger.debug("The browser closed a refused upload")
 
     def _send_static(self, path: str) -> None:
         name, content_type = STATIC_FILES[path]
@@ -278,6 +326,7 @@ class Handler(BaseHTTPRequestHandler):
                 "on_network": self.server.on_network,
                 "max_upload": self.server.max_upload,
                 "max_files": MAX_FILES,
+                "suffixes": workspace.accepted_suffixes(),
             }
         )
 
@@ -373,7 +422,11 @@ class Handler(BaseHTTPRequestHandler):
                 status, shown if view and shown else DOWNLOAD_TYPE, length, **headers
             )
             source.seek(first)
-            self._copy(source, length)
+            try:
+                self._copy(source, length)
+            finally:
+                source.close()  # Windows keeps an open file from being deleted
+                self.server.jobs.clean_leftovers()
 
     def _copy(self, source: IO[bytes], length: int) -> None:
         while length:

@@ -14,14 +14,14 @@ import unicodedata
 from pathlib import Path, PurePosixPath
 
 from max_cli.common.exceptions import ValidationError
-from max_cli.common.file_kinds import AUDIO, IMAGE, PDF, VIDEO, kind_of
+from max_cli.common.file_kinds import AUDIO, IMAGE, KIND_SUFFIXES, PDF, VIDEO, kind_of
 
 logger = logging.getLogger(__name__)
 
 KEEP_SECONDS = 24 * 60 * 60
 JOB_ID_BYTES = 16
 JOB_ID = re.compile(r"[A-Za-z0-9_-]{22}")
-MAX_STEM_CHARS = 100
+MAX_STEM_BYTES = 100  # Linux takes 255 for a name, Windows 260 for a path
 NOT_IN_NAMES = '<>:"|?*'
 WINDOWS_DEVICES = frozenset(
     {"con", "prn", "aux", "nul"}
@@ -48,7 +48,10 @@ IMAGE_STARTS = (
     b"8BPS",  # PSD
 )
 WEBP_MARKS = (b"RIFF", b"WEBP")  # at bytes 0 and 8
-HEIF_MARK = b"ftyp"  # AVIF and HEIC, at byte 4
+# AVIF and HEIC: the size of their first box, then its name. Without the size,
+# "%!PSftyp" would pass, and that's PostScript.
+HEIF_START = b"\0\0\0"
+HEIF_MARK = b"ftyp"  # at byte 4
 PDF_MARK = b"%PDF-"
 # Video and audio files, by their first bytes. FFmpeg goes by content too: a
 # text file named song.mp3 can be a playlist that points at other files.
@@ -61,6 +64,10 @@ MEDIA_STARTS = (
 )
 RIFF_TYPES = (b"AVI ", b"WAVE")  # at byte 8
 MP4_MARKS = (b"ftyp", b"moov", b"mdat", b"wide", b"free", b"skip")  # at byte 4
+# Playlists FFmpeg looks for anywhere in a file's first text, so one can hide
+# behind the start of a video.
+PLAYLIST_MARKS = (b"<MPD", b"<CompositionPlaylist")
+PLAYLIST_SEARCH_BYTES = 1024 * 1024
 ID3_MARK = b"ID3"
 ID3_HEADER_BYTES = 10
 
@@ -89,10 +96,20 @@ def clean_name(name: str) -> str:
         if char not in NOT_IN_NAMES and not unicodedata.category(char).startswith("C")
     ).strip(" .")
     suffix = PurePosixPath(kept).suffix
-    stem = kept[: len(kept) - len(suffix)].strip(" .")[:MAX_STEM_CHARS] or "file"
+    stem = kept[: len(kept) - len(suffix)].strip(" .")
+    stem = stem.encode("utf-8")[:MAX_STEM_BYTES].decode("utf-8", "ignore") or "file"
     if stem.split(".")[0].strip().lower() in WINDOWS_DEVICES:
         stem = f"_{stem}"
     return f"{stem}{suffix.lower()}"
+
+
+def accepted_suffixes() -> list[str]:
+    """The file types the page takes."""
+    return sorted(
+        suffix
+        for kind in ACCEPTED_KINDS
+        for suffix in KIND_SUFFIXES[kind] - REFUSED_SUFFIXES
+    )
 
 
 def accepted_kind(name: str) -> str:
@@ -108,6 +125,10 @@ def accepted_kind(name: str) -> str:
 
 
 def _is_media(path: Path, head: bytes) -> bool:
+    with path.open("rb") as handle:
+        content = handle.read(PLAYLIST_SEARCH_BYTES)
+    if any(mark in content for mark in PLAYLIST_MARKS):
+        return False
     if head.startswith(ID3_MARK):
         head = _after_id3(path, head)
     return (
@@ -144,7 +165,7 @@ def check_content(path: Path, kind: str) -> None:
         fits = (
             head.startswith(IMAGE_STARTS)
             or (head[:4], head[8:12]) == WEBP_MARKS
-            or head[4:8] == HEIF_MARK
+            or (head[:3] == HEIF_START and head[4:8] == HEIF_MARK)
         )
     else:
         fits = _is_media(path, head)
@@ -154,7 +175,7 @@ def check_content(path: Path, kind: str) -> None:
 
 
 def check_space(size: int) -> None:
-    """Refuse an upload that would fill the disk."""
+    """Refuse `size` more bytes of uploads when they would fill the disk."""
     root = web_root()
     root.mkdir(parents=True, exist_ok=True)
     if shutil.disk_usage(root).free < size * SPACE_PER_BYTE + FREE_SPACE_LEFT:
@@ -167,14 +188,13 @@ def is_inside(path: Path, folder: Path) -> bool:
     return resolved != folder.resolve() and resolved.is_relative_to(folder.resolve())
 
 
-def remove_job_folder(folder: Path) -> None:
-    """Delete one job's folder. A file still being downloaded stays locked on
-    Windows; the sweep gets it later."""
+def remove_job_folder(folder: Path) -> bool:
+    """Delete one job's folder. False when some of it is left: on Windows a
+    file still being sent or received can't be deleted."""
     if folder.parent != web_root() or not JOB_ID.fullmatch(folder.name):
         raise ValueError(f"Not a web job's folder: {folder}")
     shutil.rmtree(folder, ignore_errors=True)
-    if folder.exists():
-        logger.warning("Could not delete all of %s yet", folder)
+    return not folder.exists()
 
 
 def sweep(keep: frozenset[Path] = frozenset()) -> None:

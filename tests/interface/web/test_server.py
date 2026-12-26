@@ -558,3 +558,146 @@ def test_stop_ends_the_programs_a_job_started(tmp_path):
     parent.wait(timeout=10)
     child.wait(timeout=10)
     end_tree(parent.pid)  # gone already: no error
+
+
+def _raw(server, data: bytes) -> bytes:
+    with socket.create_connection(("127.0.0.1", server.server_port), 10) as connection:
+        connection.sendall(data)
+        answer = b""
+        while chunk := connection.recv(65536):
+            answer += chunk
+    return answer
+
+
+def test_a_bad_address_writes_nothing_to_the_terminal(server, caplog):
+    host = f"127.0.0.1:{server.server_port}"
+    request = f"GET http://[\x1b]52;c;aGk=\x07/ HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"
+    assert _raw(server, request.encode("latin-1")).startswith(b"HTTP/1.1 400")
+    status, _ = Browser(server).json(
+        "POST", "/api/pair", '{"code": ' + "1" * 5001 + "}"
+    )
+    assert status in (400, 401)  # Python before 3.10.7 reads the number
+    assert not caplog.records
+
+
+def test_a_long_refused_upload_still_gets_its_reason(browser):
+    job = browser.new_job()
+    status, reply = browser.upload(job, "a.docx", bytes(DRAIN_BYTES * 4))
+    assert status == 400 and "not this type" in reply["error"]
+
+
+def test_one_device_leaves_room_for_the_others(server, browser, monkeypatch):
+    from max_cli.interface.web import server as web_server
+
+    monkeypatch.setattr(web_server, "MAX_PER_CLIENT", 3)
+    held = [
+        socket.create_connection(("127.0.0.1", server.server_port), 5) for _ in range(3)
+    ]
+    ends = time.monotonic() + 5
+    while len(server._connections) < 3 and time.monotonic() < ends:
+        time.sleep(0.01)
+    with pytest.raises((OSError, http.client.HTTPException)):
+        browser.json("GET", "/api/actions")
+    with server._connections_lock:  # the same three, from another device
+        for connection in server._connections:
+            server._connections[connection] = "192.168.1.9"
+    assert browser.json("GET", "/api/actions")[0] == 200
+    for connection in held:
+        connection.close()
+
+
+def test_a_get_with_a_body_is_one_request(server):
+    host = f"127.0.0.1:{server.server_port}"
+    inner = f"GET /app.css HTTP/1.1\r\nHost: {host}\r\n\r\n"
+    request = (
+        f"GET / HTTP/1.1\r\nHost: {host}\r\nContent-Length: {len(inner)}\r\n\r\n{inner}"
+    )
+    assert _raw(server, request.encode()).count(b"HTTP/1.1 200") == 1
+
+
+def test_removed_files_make_room(browser, monkeypatch, dummy_image):
+    monkeypatch.setattr(web_jobs, "MAX_FILES", 2)
+    job = browser.new_job()
+    picture = dummy_image.read_bytes()
+    assert browser.upload(job, "bad.jpg", b"no picture")[0] == 400
+    assert browser.upload(job, "a.jpg", picture)[0] == 201
+    assert browser.upload(job, "b.jpg", picture)[0] == 201
+    assert browser.upload(job, "c.jpg", picture)[0] == 400
+    assert browser.json("DELETE", f"/api/jobs/{job}/files/1")[0] == 200
+    assert browser.upload(job, "c.jpg", picture)[0] == 201
+
+
+def test_start_over_during_an_upload_leaves_nothing(server, browser):
+    job = server.jobs.create()
+
+    class Slow:
+        sent = 0
+
+        def read(self, size=-1):
+            self.sent += 1
+            if self.sent == 2:
+                server.jobs.remove(job)
+            return b"\xff\xd8\xff" + bytes(size - 3)
+
+    size = 2 * web_jobs.CHUNK_BYTES
+    with pytest.raises((OSError, web_jobs.ResourceNotFoundError)):
+        server.jobs.add_file(job, "private.jpg", size, Slow())
+    assert not job.folder.exists()
+
+
+@pytest.mark.parametrize("way", ["download", "upload"])
+def test_stopping_max_during_a_transfer_leaves_nothing(way):
+    server = WebServer(0, 50_000_000)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    paired = Browser(server).pair(server)
+    job = server.jobs.get(paired.new_job())
+    headers = {"Host": paired.host, "Cookie": paired.cookie}
+    connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=10)
+    if way == "download":
+        path = job.folder / "big.mp4"
+        path.write_bytes(bytes(40_000_000))
+        job.results = [web_jobs.Result(path, 40_000_000)]
+        connection.request("GET", f"/api/jobs/{job.id}/results/0", headers=headers)
+        assert connection.getresponse().read(1000)
+    else:
+        headers.update({"Origin": f"http://{paired.host}", "X-Max-Request": "1"})
+        headers["Content-Length"] = "40000000"
+        path = f"/api/jobs/{job.id}/files?name=a.mp4"
+        connection.request("PUT", path, bytes(2_000_000), headers)
+        ends = time.monotonic() + 10
+        while not list(job.folder.rglob("a.mp4")) and time.monotonic() < ends:
+            time.sleep(0.02)
+
+    server.shutdown()
+    server.close()
+
+    assert not job.folder.exists()
+    connection.close()
+
+
+def test_forms_from_several_files_stay_apart(browser, tmp_path):
+    import json as json_module
+
+    job = browser.new_job()
+    for name in ("Ann", "Bob"):
+        path = _form(tmp_path / f"{name}.pdf", name)
+        browser.upload(job, path.name, path.read_bytes())
+    reply = browser.run(job, "pdf.form-data", [0, 1])
+    assert reply["fields"] == {"Ann.pdf: name": "Ann", "Bob.pdf: name": "Bob"}
+
+    log = (Path.home() / ".max_cli" / "activity_log.json").read_text("utf-8")
+    entries = json_module.loads(log)
+    assert entries and '"Ann"' not in log
+
+
+def _form(path: Path, value: str) -> Path:
+    import fitz
+
+    with fitz.open() as doc:
+        widget = fitz.Widget()
+        widget.field_name, widget.field_value = "name", value
+        widget.field_type = fitz.PDF_WIDGET_TYPE_TEXT
+        widget.rect = fitz.Rect(50, 50, 250, 80)
+        doc.new_page().add_widget(widget)
+        doc.save(path)
+    return path

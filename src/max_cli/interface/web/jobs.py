@@ -8,14 +8,14 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, Any, Optional, Protocol
 
 import max_cli
-from max_cli.common.exceptions import ResourceNotFoundError, ValidationError
+from max_cli.common.exceptions import MaxError, ResourceNotFoundError, ValidationError
 from max_cli.common.file_kinds import AUDIO, VIDEO
 from max_cli.interface.web import forms, workspace
 from max_cli.interface.web.process_tree import end_tree
@@ -35,6 +35,7 @@ PARALLEL_SLOW_JOBS = 1
 SLOW_KINDS = frozenset({VIDEO, AUDIO})
 RUN_TIMEOUT_SECONDS = 30 * 60  # for the quick ones; a long video may take hours
 MAX_FILES = 100
+FILES_FREE_SECONDS = 3  # how long a closed connection may hold its file
 CHUNK_BYTES = 1024 * 1024
 
 READY = "ready"  # files can be added, an action can start
@@ -69,6 +70,8 @@ class Job:
     folder: Path
     uploads: dict[int, Upload] = field(default_factory=dict)
     next_file: int = 0
+    receiving: int = 0  # uploads on their way
+    starting: threading.Lock = field(default_factory=threading.Lock)
     status: str = READY
     action: str = ""
     slow: bool = False
@@ -123,6 +126,8 @@ class Jobs:
     def __init__(self) -> None:
         self._jobs: dict[str, Job] = {}
         self._lock = threading.RLock()
+        self._incoming = 0  # bytes of uploads on their way
+        self._leftovers: set[Path] = set()  # folders of removed jobs
         self._turns = itertools.count(1)
         self._quick = ThreadPoolExecutor(PARALLEL_JOBS, thread_name_prefix="web-job")
         self._slow = ThreadPoolExecutor(
@@ -160,22 +165,32 @@ class Jobs:
         """Store `size` bytes from `source` as a new file; its number."""
         name = workspace.clean_name(name)
         kind = workspace.accepted_kind(name)
-        workspace.check_space(size)
         with self._lock:
-            if job.next_file >= MAX_FILES:
+            if len(job.uploads) + job.receiving >= MAX_FILES:
                 raise ValidationError(f"A job takes at most {MAX_FILES} files.")
+            workspace.check_space(size + self._incoming)
             number = job.next_file
             job.next_file += 1
+            job.receiving += 1
+            self._incoming += size
         folder = job.folder / str(number)
-        folder.mkdir()
         path = folder / name
         try:
+            folder.mkdir()
             _receive(source, size, path)
+            self._refuse_when_gone(job)
             workspace.check_content(path, kind)
-        except (OSError, ValidationError):
+            with self._lock:
+                self._refuse_when_gone(job)
+                job.uploads[number] = Upload(path, kind, size)
+        except (OSError, MaxError):
             path.unlink(missing_ok=True)
+            self.clean_leftovers()
             raise
-        job.uploads[number] = Upload(path, kind, size)
+        finally:
+            with self._lock:
+                job.receiving -= 1
+                self._incoming -= size
         job.touched = time.monotonic()
         return number
 
@@ -205,15 +220,15 @@ class Jobs:
         )
         if slow and action.group != "pdf":
             _require_ffmpeg()
-        self._refuse_when_busy(job)
-        _settle(job)  # a stopped run may still be ending
-        with self._lock:
+        with job.starting:  # a second request must not settle the first's run
             self._refuse_when_busy(job)
-            self._forget_results(job)
-            job.status, job.action, job.slow = WAITING, action_id, slow
-            job.turn = next(self._turns)
-            pool = self._slow if slow else self._quick
-            job.future = pool.submit(self._run, job, action_id, runs)
+            _settle(job)  # a stopped run may still be ending
+            _forget_results(job)
+            with self._lock:
+                job.status, job.action, job.slow = WAITING, action_id, slow
+                job.turn = next(self._turns)
+                pool = self._slow if slow else self._quick
+                job.future = pool.submit(self._run, job, action_id, runs)
 
     def stop(self, job: Job) -> None:
         """End the job's process. Its files stay, to try again."""
@@ -229,7 +244,19 @@ class Jobs:
         _settle(job)
         with self._lock:
             self._jobs.pop(job.id, None)
-        workspace.remove_job_folder(job.folder)
+            self._leftovers.add(job.folder)
+        self.clean_leftovers()
+
+    def clean_leftovers(self) -> bool:
+        """Delete the folders of removed jobs. False when a file in one is
+        still being sent or received: the end of that calls this again."""
+        with self._lock:
+            self._leftovers = {
+                folder
+                for folder in self._leftovers
+                if not workspace.remove_job_folder(folder)
+            }
+            return not self._leftovers
 
     def remove_old(self) -> None:
         """Delete jobs nobody touched for a day."""
@@ -245,27 +272,26 @@ class Jobs:
 
     def close(self) -> None:
         """Stop everything and delete the files: nothing can reach them once
-        the server is gone."""
+        the server is gone. It closed its connections, which lets go of the
+        files being sent a moment later."""
         with self._lock:
             jobs = list(self._jobs.values())
         for job in jobs:
             self.remove(job)
+        if not _in_time(self.clean_leftovers):
+            logger.warning("Could not delete %s", self._leftovers)
         self._quick.shutdown()
         self._slow.shutdown()
+
+    def _refuse_when_gone(self, job: Job) -> None:
+        """Start over deletes a job while its files are still coming in."""
+        with self._lock:
+            if job.id not in self._jobs:
+                raise ResourceNotFoundError("This job is gone.")
 
     def _refuse_when_busy(self, job: Job) -> None:
         if job.status in BUSY:
             raise ValidationError("This job is still working. Stop it first.")
-
-    def _forget_results(self, job: Job) -> None:
-        for result in job.results:
-            try:
-                result.path.unlink(missing_ok=True)
-            except OSError as e:  # still being downloaded, on Windows
-                logger.warning("Could not delete %s yet: %s", result.path, e)
-        (job.folder / OUTCOME_FILE).unlink(missing_ok=True)
-        job.results, job.messages, job.problems = [], [], []
-        job.fields, job.notes = {}, []
 
     def _run(self, job: Job, action_id: str, runs: list[dict[str, Any]]) -> None:
         request = json.dumps(
@@ -307,6 +333,35 @@ class Jobs:
             job.fields, job.notes = outcome["fields"], outcome["notes"]
             job.results = _results(job.folder, outcome["files"])
             job.status = DONE if outcome["ok"] else FAILED
+
+
+def _in_time(work: Callable[[], bool]) -> bool:
+    """Try `work` until it says True, for FILES_FREE_SECONDS."""
+    ends = time.monotonic() + FILES_FREE_SECONDS
+    while not work():
+        if time.monotonic() > ends:
+            return False
+        time.sleep(0.1)
+    return True
+
+
+def _forget_results(job: Job) -> None:
+    """Delete the last run's results. Windows keeps a file that's being
+    downloaded, and writing over it would break that download."""
+
+    def delete() -> bool:
+        try:
+            for result in job.results:
+                result.path.unlink(missing_ok=True)
+        except OSError:
+            return False
+        return True
+
+    if not _in_time(delete):
+        raise ValidationError("A result is still downloading. Try again after it.")
+    (job.folder / OUTCOME_FILE).unlink(missing_ok=True)
+    job.results, job.messages, job.problems = [], [], []
+    job.fields, job.notes = {}, []
 
 
 def _settle(job: Job) -> None:

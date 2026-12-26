@@ -125,6 +125,7 @@ def test_media_files_pass(tmp_path, content):
         b"ID3\x04\0\0\0\0\0\0#EXTM3U\n",  # FFmpeg skips the tag
         b"ID3\x04\0\0\0\0\0\x02xx\0\0#EXTM3U\n",
         b"RIFF1234WEBP",
+        b"\xff\xfbaaaaaaaa<MPD xmlns=",  # a playlist inside an MP3's first bytes
         b"<?xml",
         b"\xff",
         b"",
@@ -135,3 +136,28 @@ def test_a_playlist_is_no_video(tmp_path, content):
     path.write_bytes(content)
     with pytest.raises(ValidationError):
         workspace.check_content(path, "video")
+
+
+def test_postscript_is_no_picture(tmp_path):
+    """Pillow hands PostScript to Ghostscript."""
+    path = tmp_path / "a.jpg"
+    path.write_bytes(b"%!PSftyp\n%!PS-Adobe-3.0 EPSF-3.0\n")
+    with pytest.raises(ValidationError):
+        workspace.check_content(path, "image")
+
+
+def test_long_names_fit_every_system():
+    name = workspace.clean_name("\u6587" * 200 + ".pdf")
+    assert name.endswith(".pdf") and len(name.encode("utf-8")) < 200
+
+
+def test_messages_name_no_folder(tmp_path):
+    from max_cli.interface.web.run_job import without_folder
+
+    folder = tmp_path / "job"
+    path = folder / "0" / "a.pdf"
+    for text in (str(path), repr(str(path)), path.as_posix()):
+        assert (
+            without_folder(f"can't open {text}", folder).strip("'\"").endswith("a.pdf")
+        )
+        assert tmp_path.name not in without_folder(text, folder)
