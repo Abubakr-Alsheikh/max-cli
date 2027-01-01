@@ -16,7 +16,7 @@ Work through these steps in order. Skip a step only when it does not apply, and 
 ## 2. Engine (`src/max_cli/core/engines/`)
 - Put the logic in an engine method. It takes Python values or `Path` and returns data: a dict, a dataclass, a `Path`, or a stats object.
 - The engine must not use `print`, `typer`, `rich`, `console`, or `Confirm`. Report progress with `get_emitter()` events from `max_cli.common.events`.
-- Import heavy packages (PIL, fitz, yt_dlp, openai, mutagen, requests, segno, pyperclip) **inside the method**.
+- Import heavy packages (PIL, pymupdf, yt_dlp, openai, mutagen, requests, segno, pyperclip) **inside the method**.
 - Build every subprocess call as an argument list with `str(self.ffmpeg_path)`. Never use `shell=True`.
 - Use `pathlib` only, and pass `encoding="utf-8"` to every text read and write.
 - **Writes must be atomic.** Write to a temp file in the same directory, then call `Path.replace()`. JSON state files follow the same rule.

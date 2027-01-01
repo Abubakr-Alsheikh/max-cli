@@ -40,9 +40,9 @@ def plain_console(monkeypatch):
 
 
 def _page_count(pdf_path):
-    import fitz
+    import pymupdf
 
-    with fitz.open(pdf_path) as doc:
+    with pymupdf.open(pdf_path) as doc:
         return len(doc)
 
 
@@ -245,13 +245,13 @@ class TestOtherCommands:
         assert (dummy_pdf.parent / "test_stamped.pdf").exists()
 
     def test_lock_encrypts_output(self, dummy_pdf):
-        import fitz
+        import pymupdf
 
         result = runner.invoke(pdf_app, ["lock", str(dummy_pdf), "-p", "hunter2"])
 
         assert result.exit_code == 0, result.output
         locked_path = dummy_pdf.parent / "test_locked.pdf"
-        with fitz.open(locked_path) as doc:
+        with pymupdf.open(locked_path) as doc:
             assert doc.needs_pass
 
     def test_compare_identical(self, dummy_pdf):

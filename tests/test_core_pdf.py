@@ -142,30 +142,30 @@ class TestPDFEngine:
 
 
 def _pdf(path, draw):
-    import fitz
+    import pymupdf
 
-    with fitz.open() as doc:
+    with pymupdf.open() as doc:
         draw(doc.new_page())
         doc.save(path)
     return path
 
 
 def _text_field(page):
-    import fitz
+    import pymupdf
 
-    widget = fitz.Widget()
+    widget = pymupdf.Widget()
     widget.field_name, widget.field_value = "name", "Ann"
-    widget.field_type = fitz.PDF_WIDGET_TYPE_TEXT
-    widget.rect = fitz.Rect(50, 50, 250, 80)
+    widget.field_type = pymupdf.PDF_WIDGET_TYPE_TEXT
+    widget.rect = pymupdf.Rect(50, 50, 250, 80)
     page.add_widget(widget)
 
 
 def test_flatten_turns_fields_into_content(tmp_path):
-    import fitz
+    import pymupdf
 
     form = _pdf(tmp_path / "form.pdf", _text_field)
     PDFEngine().flatten_form(form, tmp_path / "flat.pdf")
-    with fitz.open(tmp_path / "flat.pdf") as doc:
+    with pymupdf.open(tmp_path / "flat.pdf") as doc:
         assert not list(doc[0].widgets())
         assert "Ann" in doc[0].get_text()
 
@@ -196,11 +196,11 @@ def test_compare_sees_two_different_scans(tmp_path):
     ["DRAFT", "CONFIDENTIAL", "X" * 40, "DO NOT COPY THIS PAGE", "\u0633\u0631\u064a"],
 )
 def test_a_stamp_fits_the_page(tmp_path, text):
-    import fitz
+    import pymupdf
 
     page_pdf = _pdf(tmp_path / "a.pdf", lambda page: None)
     PDFEngine().watermark_pdf(page_pdf, tmp_path / "b.pdf", text=text)
-    with fitz.open(tmp_path / "b.pdf") as doc:
+    with pymupdf.open(tmp_path / "b.pdf") as doc:
         pix = doc[0].get_pixmap()
         rows = [
             y
@@ -220,10 +220,10 @@ def test_a_stamp_fits_the_page(tmp_path, text):
 
 def test_an_image_on_every_page_is_ripped_once(tmp_path, dummy_image):
     """A logo in the header came out once per page."""
-    import fitz
+    import pymupdf
 
     source = tmp_path / "report.pdf"
-    with fitz.open() as doc:
+    with pymupdf.open() as doc:
         logo = 0
         for _ in range(3):
             page = doc.new_page()

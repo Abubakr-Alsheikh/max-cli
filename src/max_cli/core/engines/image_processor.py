@@ -100,18 +100,18 @@ def _png(data: Any) -> bytes:
 
 
 def _draw_svg_with_mupdf(path: Path) -> "Image.Image":
-    import fitz
+    import pymupdf
     from PIL import Image
 
     try:
-        document = fitz.open(str(path))
-    except (RuntimeError, ValueError) as e:  # fitz.FileDataError is a RuntimeError
+        document = pymupdf.open(str(path))
+    except (RuntimeError, ValueError) as e:  # pymupdf.FileDataError is a RuntimeError
         raise ProcessingError(f"Couldn't read the SVG {path.name}: {e}") from e
     with document:
         page = document[0]
         longest = max(page.rect.width, page.rect.height) or 1
         zoom = max(1.0, SVG_MIN_SIDE / longest)
-        pixmap = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=True)
+        pixmap = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=True)
         return Image.frombytes("RGBA", (pixmap.width, pixmap.height), pixmap.samples)
 
 

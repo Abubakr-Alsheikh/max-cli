@@ -286,7 +286,7 @@ def split(
     pdf_engine = _engine(engine)
     try:
         total_pages = pdf_engine.get_page_count(target)
-    except Exception as e:  # fitz raises its own types for damaged files
+    except Exception as e:  # PyMuPDF raises its own types for damaged files
         raise ProcessingError(f"Failed to read PDF: {e}") from e
     if list_pages:
         return ActionResult(
