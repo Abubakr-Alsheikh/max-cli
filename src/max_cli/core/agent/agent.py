@@ -363,7 +363,7 @@ class _Batch:
 
 def _lists_files(item: str) -> bool:
     """A folder or a pattern: reading it lists the files in it."""
-    from max_cli.core.catalog.batch import WILDCARDS
+    from max_cli.common.typed_path import WILDCARDS
 
     path = Path(item).expanduser()
     return path.is_dir() or bool(WILDCARDS & set(path.name))
@@ -1739,10 +1739,10 @@ def _log_action(step: Step) -> None:
 
 def _shown(arguments: Mapping[str, Any]) -> dict[str, str]:
     """Arguments as text, without the unset, off and empty ones."""
+    from max_cli.common.activity_log import shown_value
+
     return {
-        name: ", ".join(str(item) for item in value)
-        if isinstance(value, (list, tuple))
-        else str(value)
+        name: shown_value(value)
         for name, value in arguments.items()
         if value not in (None, "", False, [])
     }

@@ -12,59 +12,75 @@ from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.content import Content
 from textual.widgets import Button, Checkbox, DataTable, Input, Select, Static
+from textual.widgets.data_table import ColumnKey
 
-from max_cli.common.activity_log import ActivityEntry, ActivityLog
+from max_cli.common.activity_log import (
+    CATEGORY_ALIASES,
+    KIND_LABELS,
+    KINDS,
+    SECRET_MASK,
+    ActivityEntry,
+    ActivityLog,
+    shown_value,
+)
+from max_cli.core.catalog import actions_for, group_names
+from max_cli.core.catalog.spec import Action, ParamKind, Surface
+from max_cli.interface.tui.messages import RunAgain
 from max_cli.interface.tui.tables import Row, show_rows
 from max_cli.interface.tui.text import relative_time
 from max_cli.interface.tui.widgets.clearable_input import ClearableInput
 
 HISTORY_PAGE_ROWS = 10
 HISTORY_LIMIT = 500
-# (label, category) for the kind filter; categories are command groups.
-KINDS = (
-    ("Everything", "all"),
-    ("Downloads", "download"),
-    ("Video", "video"),
-    ("Audio", "audio"),
-    ("Images", "images"),
-    ("PDF", "pdf"),
-    ("Files", "files"),
-    ("AI", "ai"),
-    ("Extras", "tools"),
-)
-KIND_LABELS = {category: label for label, category in KINDS}
+FILTERS = (("Everything", "all"), *KINDS)
 WHAT_WIDTH = 22
 KIND_WIDTH = 10
 WHEN_WIDTH = 10
 TOOK_WIDTH = 7
 DETAIL_MIN_WIDTH = 20
 TABLE_CHROME = 16  # state column, cell padding, card border and padding
-MS_PER_SECOND = 1000
 DETAIL_KEYS = ("message", "error", "output_files", "url", "target", "prompt")
-
-
-def _summary(entry: ActivityEntry) -> str:
-    """One line about what an entry did: its message, error or input."""
-    details = entry.details or {}
-    for key in ("message", "error"):
-        if details.get(key):
-            return str(details[key])
-    args = details.get("args") or {}
-    for key in ("target", "url", "targets", "inputs", "folder", "path"):
-        if args.get(key):
-            return str(args[key])
-    return str(details.get("prompt") or details.get("url") or "")
-
-
-def _took(entry: ActivityEntry) -> str:
-    if entry.duration_ms <= 0:
-        return ""
-    seconds = entry.duration_ms / MS_PER_SECOND
-    return f"{seconds:.1f}s" if seconds < 60 else f"{seconds / 60:.0f}m"
 
 
 def _clip(text: str, width: int) -> str:
     return text if len(text) <= width else text[: width - 1] + "…"
+
+
+def action_of(entry: ActivityEntry) -> Optional[Action]:
+    """The action that fills a dashboard page's form for this entry again.
+    None for a run on the web page: its copies of the files are gone."""
+    if (entry.details or {}).get("via") == "web":
+        return None
+    group = next(
+        (old for old, new in CATEGORY_ALIASES.items() if new == entry.category),
+        entry.category,
+    )
+    if group not in group_names():
+        return None
+    for action in actions_for(group, Surface.DASHBOARD):
+        if action.name == entry.action:
+            return action
+    return None
+
+
+def form_values(action: Action, entry: ActivityEntry) -> dict[str, Any]:
+    """What the entry ran with, as the form's fields take it. Passwords aren't
+    in the log, and an option this version no longer has is left out."""
+    args = (entry.details or {}).get("args") or {}
+    values: dict[str, Any] = {}
+    for param in action.params:
+        value = args.get(param.name)
+        if value in (None, "", "None", SECRET_MASK) or param.kind == ParamKind.SECRET:
+            continue
+        if param.kind == ParamKind.BOOL:
+            value = str(value) == "True"
+        elif param.kind == ParamKind.CHOICE:
+            if value not in param.choices:
+                continue
+        else:
+            value = shown_value(value)
+        values[param.name] = value
+    return values
 
 
 class HistoryPanel(Vertical):
@@ -113,6 +129,9 @@ class HistoryPanel(Vertical):
         height: auto;
         margin-top: 1;
     }
+    #history-again {
+        margin-right: 1;
+    }
     """
 
     def __init__(self, **kwargs: Any) -> None:
@@ -122,7 +141,7 @@ class HistoryPanel(Vertical):
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="history-bar"):
-            yield Select(KINDS, value="all", allow_blank=False, id="history-kind")
+            yield Select(FILTERS, value="all", allow_blank=False, id="history-kind")
             yield ClearableInput(
                 placeholder="Search what, file or message", id="history-search"
             )
@@ -134,6 +153,7 @@ class HistoryPanel(Vertical):
         yield Static("", id="history-empty")
         yield Static("", id="history-detail")
         with Horizontal(id="history-actions"):
+            yield Button("Run again", id="history-again")
             yield Button("Clear history", id="history-clear", variant="error")
 
     def on_mount(self) -> None:
@@ -160,15 +180,9 @@ class HistoryPanel(Vertical):
             category_filter=None if kind == "all" else kind,
             status_filter="failed" if failed_only else None,
         )
-        needle = self.query_one("#history-search", Input).value.strip().casefold()
+        needle = self.query_one("#history-search", Input).value.strip()
         if needle:
-            entries = [
-                entry
-                for entry in entries
-                if needle in entry.action.casefold()
-                or needle in _summary(entry).casefold()
-                or needle in str(entry.details).casefold()
-            ]
+            entries = [entry for entry in entries if entry.mentions(needle)]
         return entries
 
     def _details_width(self) -> int:
@@ -195,16 +209,16 @@ class HistoryPanel(Vertical):
                     else Content.styled("·", "$warning"),
                     Content(_clip(entry.action.replace("_", " "), WHAT_WIDTH)),
                     KIND_LABELS.get(entry.category, entry.category),
-                    Content(_clip(_summary(entry), width)),
+                    Content(_clip(entry.summary, width)),
                     relative_time(entry.timestamp),
-                    _took(entry),
+                    entry.took,
                 ),
                 key=entry.id,
             )
             for entry in self._shown
         ]
         with self.app.batch_update():
-            table.columns["details"].width = width
+            table.columns[ColumnKey("details")].width = width
             show_rows(table, rows)
             table.display = bool(rows)
             empty = self.query_one("#history-empty", Static)
@@ -243,6 +257,8 @@ class HistoryPanel(Vertical):
 
     def _show_detail(self) -> None:
         entry = self._selected()
+        again = self.query_one("#history-again", Button)
+        again.disabled = entry is None or action_of(entry) is None
         detail = self.query_one("#history-detail", Static)
         if entry is None:
             detail.update("")
@@ -270,7 +286,7 @@ class HistoryPanel(Vertical):
         args = details.get("args") or {}
         if args:
             shown = ", ".join(
-                f"{name}={value}" for name, value in args.items() if value
+                f"{name}={shown_value(value)}" for name, value in args.items() if value
             )
             lines.append(Content.assemble(("options: ", "$text-muted"), (shown, "")))
         detail.update(Content("\n").join(lines))
@@ -293,6 +309,13 @@ class HistoryPanel(Vertical):
         step = 1 if event.button.id == "history-next" else -1
         self._page = max(0, self._page + step)
         self.refresh_data()
+
+    @on(Button.Pressed, "#history-again")
+    def _on_again(self) -> None:
+        entry = self._selected()
+        action = action_of(entry) if entry else None
+        if entry is not None and action is not None:
+            self.post_message(RunAgain(action.id, form_values(action, entry)))
 
     @on(Button.Pressed, "#history-clear")
     def _on_clear(self) -> None:

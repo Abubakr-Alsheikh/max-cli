@@ -27,7 +27,7 @@ You can point any command at any file or folder, in the CLI and in the dashboard
 - [x] Quoted paths: every path field in the dashboard and `catalog.runner` take a path pasted with quotes around it (`common/typed_path.py`, 2026-12-25).
 - [ ] CLI: shell completion for paths (Typer's `--install-completion` exists), and remembering the last folder used per command where it helps.
 - [x] Agent: `agent/scope.PathScope` takes folders named in a request and the download folder, and `recent_activity` and `find_files` find recent files (`dashboard-first-ai-agent.md`).
-- [ ] Safety: destructive commands show the resolved absolute path in their confirmation.
+- [x] Safety: destructive commands show the resolved absolute path in their confirmation. Done 2027-01-02 for `files order`, `files shred` and `tools paste`; `files duplicates` lists full paths already.
 
 ## Related
 

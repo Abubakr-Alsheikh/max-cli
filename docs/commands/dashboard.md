@@ -158,7 +158,7 @@ The Queue tab shows the work the dashboard runs, one task at a time. At the top,
 
 ### History
 
-Every action you ran from the dashboard, newest first, 10 at a time with Prev and Next. Pick a kind (Video, Audio, PDF, Downloads ...), tick **Failed only**, or search by name, file or message. The line under the list shows the highlighted action in full: its message or error, its output files and the options it ran with. **Clear history** asks first and leaves your files alone.
+Every action you ran from the dashboard, newest first, 10 at a time with Prev and Next. Pick a kind (Video, Audio, PDF, Downloads ...), tick **Failed only**, or search by name, file or message. The line under the list shows the highlighted action in full: its message or error, its output files and the options it ran with. **Run again** (on a row) opens the action's form filled in as it ran, so you can check or change it before you press Run; passwords stay empty. **Clear history** asks first and leaves your files alone.
 
 ### Undo
 

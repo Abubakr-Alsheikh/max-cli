@@ -118,7 +118,7 @@ This plan replaces the "design standard" item in `dashboard-ui-redesign.md`.
   - Settings shows only settings some code reads, with fitting controls, saves only changed keys, applies them at once, and flags a local `.env` that overrides them. Maintenance: versions, FFmpeg, data size, cache and 30-day undo cleanup, reset; each asks first.
   - Nine settings nothing read. Decided 2026-10-02: `CONFIRM_DESTRUCTIVE`, `MAX_RETRIES` and `DOWNLOAD_TIMEOUT` now work and sit in a SAFETY AND NETWORK card; the other six are deleted and listed in `config.REMOVED_SETTINGS`, which Maintenance, the dashboard's start and `max config validate` point out.
 - [x] History becomes Activity: readable times, where the output went, and Undo for file changes (the Activity page, 2026-10-02).
-- [ ] Run again from the History tab. The Queue tab's FINISHED list has Run again; History has only Clear.
+- [x] Run again from the History tab. The Queue tab's FINISHED list has Run again; History has only Clear. Done 2027-01-02: it opens the action's form filled in as it ran.
 - [x] OBSOLETE. Superseded by `dashboard-tool-pages.md` (maintainer, 2026-09-30): a page per command group instead of one Tools page and a "start from a file" Files page. That plan is completed.
 - [x] Move System's and Analytics' folder-size walks into a thread worker (both pages are gone; Settings measures data size in a thread worker, `settings_panel.py:368`).
 - [ ] Results: a list of finished runs on each tool page, with Open (from `dashboard-tool-pages.md`). Today a form shows a one-line status and a toast; you find the output through Activity's History.

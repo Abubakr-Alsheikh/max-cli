@@ -1,6 +1,7 @@
 """Messages any dashboard page can post to the app."""
 
 from pathlib import Path
+from typing import Any
 
 from textual.message import Message
 
@@ -29,3 +30,13 @@ class OpenFile(Message):
         super().__init__()
         self.page_id = page_id
         self.path = path
+
+
+class RunAgain(Message):
+    """Ask the app to show an action's form filled with an earlier run's
+    values (History's Run again)."""
+
+    def __init__(self, action_id: str, values: dict[str, Any]) -> None:
+        super().__init__()
+        self.action_id = action_id
+        self.values = values
