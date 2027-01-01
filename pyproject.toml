@@ -54,11 +54,15 @@ dev = [
     "types-requests",
     "types-pyperclip",
     "types-psutil",
+    "trustme>=1.1.0",
     "mkdocs>=1.5.0",
     "mkdocs-material>=9.0.0",
 ]
 ocr = [
     "pytesseract>=0.3.10",
+]
+heic = [
+    "pillow-heif>=0.16.0",
 ]
 # Empty: the dashboard's libraries are required now. Kept so that
 # `pip install max-cli[tui]` from older docs still works.

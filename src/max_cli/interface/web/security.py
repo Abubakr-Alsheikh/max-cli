@@ -15,7 +15,7 @@ from typing import Optional
 
 from max_cli.common.exceptions import MaxError
 
-HTTP_PORT = 80
+USUAL_PORTS = {"http": 80, "https": 443}
 CODE_BYTES = 16  # 128 bits: can't be guessed
 CODE_SECONDS = 10 * 60
 SESSION_SECONDS = 12 * 60 * 60
@@ -49,9 +49,10 @@ class AccessDenied(MaxError):
 class Access:
     """The one-time code, the open sessions, and the checks on each request."""
 
-    def __init__(self, port: int, hosts: tuple[str, ...]) -> None:
+    def __init__(self, port: int, hosts: tuple[str, ...], scheme: str = "http") -> None:
+        self._scheme = scheme
         names = {f"{host}:{port}" for host in hosts}
-        if port == HTTP_PORT:  # browsers leave the usual port out
+        if port == USUAL_PORTS[scheme]:  # browsers leave it out
             names.update(hosts)
         self._hosts = frozenset(names)
         # Browsers send a cookie to every port of a host: name it by port.
@@ -86,7 +87,7 @@ class Access:
             self._sessions[session] = time.monotonic() + SESSION_SECONDS
         return (
             f"{self.cookie_name}={session}; Path=/; HttpOnly; SameSite=Strict;"
-            f" Max-Age={SESSION_SECONDS}"
+            f" Max-Age={SESSION_SECONDS}{'; Secure' if self._scheme == 'https' else ''}"
         )
 
     def check_host(self, hosts: list[str]) -> str:
@@ -102,7 +103,7 @@ class Access:
         """Refuse a request another site started. `changes` is True for one
         that isn't a GET: it needs an Origin and Max's own header."""
         origin = headers.get("Origin")
-        if origin is not None and origin.lower() != f"http://{host}":
+        if origin is not None and origin.lower() != f"{self._scheme}://{host}":
             raise AccessDenied("Another site can't use Max.")
         if headers.get("Sec-Fetch-Site", "none") not in OWN_SITE:
             raise AccessDenied("Another site can't use Max.")

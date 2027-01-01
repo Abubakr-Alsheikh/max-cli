@@ -19,6 +19,8 @@ Press Ctrl+C in the terminal to stop it.
 - `--lan` - Let your phone in, over your home network
 - `--address` - This computer's address to use on the network, when Max picks the wrong one. Turns on `--lan`
 - `--max-upload` - Largest file the page takes (default: `4GB`)
+- `--cert`, `--key` - Use HTTPS, with your own certificate (see [HTTPS](#https))
+- `--name` - The name in the certificate, when it isn't the computer's address
 
 ## What it can do
 
@@ -55,7 +57,28 @@ The terminal prints `Connected:` with the phone's address. For another phone, or
 
 To save a picture to your photos, tap its small preview, then hold your finger on the picture. **Download** saves it with your files.
 
-**Use it on a network you trust.** The phone and the computer talk over plain HTTP, so someone else on the same Wi-Fi could read the files you send and take over your session. At home that's you and your family. Don't use it in a café or a hotel.
+**Use it on a network you trust.** The phone and the computer talk over plain HTTP, so someone else on the same Wi-Fi could read the files you send and take over your session. At home that's you and your family. Don't use it in a café or a hotel, or turn on [HTTPS](#https).
+
+### HTTPS
+
+With a certificate, nobody on the network can read the files or take over your session. Max doesn't make one: a phone shows a full-page warning for a certificate it doesn't know. Two tools give you one it trusts.
+
+**Tailscale** puts your devices on a private network of their own, and works away from home too. Turn on HTTPS certificates in its admin console, then use your computer's name and address from `tailscale status`:
+
+```bash
+tailscale cert laptop.example.ts.net
+max serve --address 100.101.102.103 --name laptop.example.ts.net --cert laptop.example.ts.net.crt --key laptop.example.ts.net.key
+```
+
+**[mkcert](https://github.com/FiloSottile/mkcert)** makes one for your home network. You install its root certificate on the phone once; its README says how. Keep the root's key on your computer: whoever has it can pose as any website to that phone.
+
+```bash
+mkcert -install
+mkcert 192.168.1.20
+max serve --address 192.168.1.20 --cert 192.168.1.20.pem --key 192.168.1.20-key.pem
+```
+
+Both files must be in PEM format, and the key can't have a password.
 
 ### The phone can't open the page
 

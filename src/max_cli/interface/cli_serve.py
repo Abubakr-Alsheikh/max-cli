@@ -3,6 +3,7 @@
 import sys
 import threading
 import webbrowser
+from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 
 import typer
@@ -11,6 +12,8 @@ from max_cli.common.exceptions import ValidationError
 from max_cli.common.logger import console, log_error
 
 if TYPE_CHECKING:
+    from ssl import SSLContext
+
     from max_cli.interface.web.server import WebServer
 
 app = typer.Typer(
@@ -20,7 +23,8 @@ app = typer.Typer(
 
 NETWORK_WARNING = (
     "[yellow]Your phone and this computer talk over plain HTTP: someone on the same"
-    " Wi-Fi could read the files. Use it on networks you trust.[/yellow]"
+    " Wi-Fi could read the files. Use it on networks you trust, or add --cert"
+    " and --key for HTTPS.[/yellow]"
 )
 PHONE_HELP = (
     "[dim]The phone can't open it? Put it on the same Wi-Fi, and let Python through"
@@ -59,6 +63,17 @@ def serve(
         help="This computer's address to use on the network, when Max picks the"
         " wrong one. Turns on --lan.",
     ),
+    cert: Optional[Path] = typer.Option(
+        None, "--cert", help="Use HTTPS, with this certificate (PEM). Needs --key."
+    ),
+    key: Optional[Path] = typer.Option(
+        None, "--key", help="The certificate's private key (PEM, no password)."
+    ),
+    name: str = typer.Option(
+        "",
+        "--name",
+        help="The name in the certificate, when it isn't this computer's address.",
+    ),
 ) -> None:
     """Open Max's video, audio, image and PDF tools as a page in your browser.
 
@@ -72,8 +87,9 @@ def serve(
     from max_cli.interface.web.server import LOOPBACK, open_server
 
     try:
+        secure = _https(cert, key, name)
         host = lan_address(address) if lan or address else LOOPBACK
-        server = open_server(port, parse_size(max_upload), host)
+        server = open_server(port, parse_size(max_upload), host, *secure)
     except (ValidationError, ValueError) as e:
         log_error(str(e))
         raise typer.Exit(1) from None
@@ -93,11 +109,28 @@ def serve(
         server.close()
 
 
+def _https(
+    cert: Optional[Path], key: Optional[Path], name: str
+) -> "tuple[Optional[SSLContext], str]":
+    """The HTTPS side and the certificate's name; (None, "") for plain HTTP."""
+    from max_cli.common.typed_path import typed_path
+    from max_cli.interface.web import tls
+
+    if cert is None and key is None:
+        if name:
+            raise ValidationError("--name goes with --cert and --key.")
+        return None, ""
+    if cert is None or key is None:
+        raise ValidationError("HTTPS needs both --cert and --key.")
+    context = tls.context_for(typed_path(str(cert)), typed_path(str(key)))
+    return context, tls.host_name(name) if name else ""
+
+
 def _run(server: "WebServer", thread: threading.Thread, open_browser: bool) -> None:
     """Show the link, and a new one on Enter. Returns, or raises
     KeyboardInterrupt, when it's time to stop."""
     server.on_pair = _show_connected
-    if server.on_network:
+    if server.on_network and server.scheme == "http":
         console.print(NETWORK_WARNING, soft_wrap=True)
     link = server.link()
     _show(link, server.on_network)
