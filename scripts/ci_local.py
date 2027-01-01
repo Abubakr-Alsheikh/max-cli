@@ -97,6 +97,7 @@ class StepResult:
     ok: bool
     seconds: float
     output: str
+    warning: bool = False  # a failure here is shown and doesn't fail the check
 
 
 def run_step(
@@ -136,10 +137,15 @@ def run_step(
     )
 
 
+def status(result: StepResult) -> str:
+    if result.ok:
+        return "PASS"
+    return "WARN" if result.warning else "FAIL"
+
+
 def announce(result: StepResult) -> StepResult:
     """Print each step as it finishes, so a long run shows progress."""
-    status = "PASS" if result.ok else "FAIL"
-    print(f"    {status}  {result.name}  ({result.seconds:.0f}s)", flush=True)
+    print(f"    {status(result)}  {result.name}  ({result.seconds:.0f}s)", flush=True)
     return result
 
 
@@ -261,7 +267,11 @@ def changed_steps() -> list[StepResult]:
             ("timing tests alone", TIMING_MARKER),
         ):
             name = f"{name} (Python {current_version()})"
-            results.append(announce(run_step(name, [*suite, marker])))
+            result = run_step(name, [*suite, marker])
+            # A busy machine fails the startup budget whatever the change.
+            # GitHub runs the same tests before a merge, and there they count.
+            result.warning = marker == TIMING_MARKER
+            results.append(announce(result))
         return results
     tests = related_tests(changed)
     if not tests:
@@ -435,9 +445,8 @@ def report(results: list[StepResult]) -> bool:
             print("\n".join(tail))
             print()
     for result in results:
-        status = "PASS" if result.ok else "FAIL"
-        print(f"{status}  {result.name}  ({result.seconds:.0f}s)")
-    return all(result.ok for result in results)
+        print(f"{status(result)}  {result.name}  ({result.seconds:.0f}s)")
+    return all(result.ok or result.warning for result in results)
 
 
 def check(mode: str = CHANGED) -> int:

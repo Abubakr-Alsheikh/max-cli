@@ -268,6 +268,26 @@ class TestChangedCheck:
         # Together they are every test: one leaves out what the other runs.
         assert command[-2:] == ["-m", "not timing"] and timing[-2:] == ["-m", "timing"]
 
+    @pytest.mark.parametrize(
+        "broken, passes", [("timing tests", True), ("whole suite", False)]
+    )
+    def test_only_a_slow_start_is_a_warning(
+        self, monkeypatch, tmp_path, capsys, broken, passes
+    ):
+        """GitHub runs the timing tests too, and there they count."""
+        monkeypatch.setattr(ci_local, "LOG_DIR", tmp_path)
+        monkeypatch.setattr(ci_local, "changed_files", lambda: ["pyproject.toml"])
+        monkeypatch.setattr(
+            ci_local,
+            "run_step",
+            lambda name, command, env=None: ci_local.StepResult(
+                name, broken not in name, 0.0, ""
+            ),
+        )
+
+        assert ci_local.report(ci_local.changed_steps()) is passes
+        assert ("WARN  timing" in capsys.readouterr().out) is passes
+
     def test_docs_alone_run_no_tests(self, monkeypatch):
         ran = self._steps(monkeypatch, ["README.md"])
 
