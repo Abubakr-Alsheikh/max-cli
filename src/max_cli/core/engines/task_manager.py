@@ -6,7 +6,7 @@ from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 from max_cli.common.atomic import atomic_write_json
 from max_cli.common.exceptions import MaxError
@@ -19,6 +19,9 @@ from max_cli.core.engines.task_queue import (
     TaskType,
     get_executor,
 )
+
+if TYPE_CHECKING:
+    from psutil import Process
 
 logger = logging.getLogger(__name__)
 
@@ -605,8 +608,9 @@ class TaskManager:
             return
 
         stop_watching = threading.Event()
+        earlier = _children() if self._stops_children else set()
         watcher = threading.Thread(
-            target=self._watch, args=(stop_watching, time.time()), daemon=True
+            target=self._watch, args=(stop_watching, earlier), daemon=True
         )
         watcher.start()
         try:
@@ -639,14 +643,14 @@ class TaskManager:
                 task.output_path = result.get("output_path")
             self._archive(task)
 
-    def _watch(self, stop: threading.Event, started: float) -> None:
+    def _watch(self, stop: threading.Event, earlier: "set[Process]") -> None:
         """While a task runs: save its progress for other processes to show,
         and pick up a cancel they saved (the reload takes it).
 
         In the background worker a cancel also ends the programs the task
-        started since `started` (FFmpeg has no other way to hear it), so
-        the task stops now instead of when FFmpeg finishes."""
-        stopped = False
+        started, all but the `earlier` ones (FFmpeg has no other way to hear
+        it), so the task stops now instead of when FFmpeg finishes. It looks
+        again each round: a program can start just after the cancel."""
         while not stop.wait(PROGRESS_SAVE_SECONDS):
             try:
                 with self._store(history=False):
@@ -655,9 +659,8 @@ class TaskManager:
                 continue  # the store stayed busy; save on the next round
             task = self._running_task
             cancelled = task is not None and task.status == TaskStatus.CANCELLED
-            if cancelled and self._stops_children and not stopped:
-                stopped = True
-                _stop_children(started)
+            if cancelled and self._stops_children:
+                _stop_children(earlier)
 
 
 def _merge(
@@ -676,23 +679,31 @@ def _merge(
     return held
 
 
-def _stop_children(started: float) -> None:
-    """End this process's child programs started since `started` (epoch
-    seconds): terminate, then kill the ones still there after
-    CHILD_STOP_WAIT_SECONDS."""
+def _children() -> "set[Process]":
+    """This process's child programs. A Process equals another only with the
+    same id and start time, so a reused id isn't taken for the old program."""
     import psutil
 
     try:
-        children = psutil.Process().children(recursive=True)
+        return set(psutil.Process().children(recursive=True))
     except psutil.Error as exc:
-        logger.warning("Could not list the cancelled task's programs: %s", exc)
-        return
+        logger.warning("Could not list the programs Max runs: %s", exc)
+        return set()
+
+
+def _stop_children(earlier: "set[Process]") -> None:
+    """End this process's child programs but the `earlier` ones: terminate,
+    then kill the ones still there after CHILD_STOP_WAIT_SECONDS.
+
+    Their start times don't tell: Linux counts from a boot time in whole
+    seconds, so a program could look older than the task that started it."""
+    import psutil
+
     started_by_task = []
-    for child in children:
+    for child in _children() - earlier:
         try:
-            if child.create_time() >= started:
-                child.terminate()
-                started_by_task.append(child)
+            child.terminate()
+            started_by_task.append(child)
         except psutil.Error:
             continue  # ended already, or not ours to stop
     _gone, alive = psutil.wait_procs(started_by_task, timeout=CHILD_STOP_WAIT_SECONDS)

@@ -143,7 +143,9 @@ class TestTaskManagerCancelAndExecution:
         self.dm = isolated_manager
 
     def _use_executor(self, monkeypatch, executor) -> None:
-        monkeypatch.setattr(task_manager_module, "get_executor", lambda task_type: executor)
+        monkeypatch.setattr(
+            task_manager_module, "get_executor", lambda task_type: executor
+        )
 
     def test_cancel_pending_removes_task_from_queue(self):
         task = self.dm.add(TaskItem(type=TaskType.CUSTOM, title="pending"))
@@ -307,13 +309,20 @@ class TestCancelEndsPrograms:
     def test_only_programs_started_since_the_task_began_end(self, monkeypatch):
         import subprocess
         import sys
-        import time
 
-        older = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        import psutil
+
+        program = [sys.executable, "-c", "import time; time.sleep(30)"]
+        older = subprocess.Popen(program)
+        earlier = task_manager_module._children()
+        newer = subprocess.Popen(program)
+        # As on Linux, where a start time can be off by a second.
+        monkeypatch.setattr(psutil.Process, "create_time", lambda self: 0.0)
         try:
-            time.sleep(0.2)
-            task_manager_module._stop_children(time.time())
+            task_manager_module._stop_children(earlier)
+            assert newer.wait(timeout=10) is not None
             assert older.poll() is None
         finally:
-            older.kill()
-            older.wait()
+            for running in (older, newer):
+                running.kill()
+                running.wait()
