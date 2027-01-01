@@ -4,10 +4,12 @@ import itertools
 import json
 import logging
 import os
+import socket
 import subprocess
 import sys
 import threading
 import time
+import uuid
 from collections.abc import Callable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -62,6 +64,20 @@ class Upload:
     path: Path
     kind: str
     size: int
+    key: str = ""  # the page's name for the upload, when its answer got lost
+
+
+@dataclass
+class Partial:
+    """A file on its way. It outlives its connection, so a phone that loses
+    the network sends only the rest."""
+
+    path: Path
+    kind: str
+    size: int
+    number: int
+    received: int = 0
+    connection: int = 0  # the one that may write; 0: none is sending
 
 
 @dataclass
@@ -76,7 +92,7 @@ class Job:
     folder: Path
     uploads: dict[int, Upload] = field(default_factory=dict)
     next_file: int = 0
-    receiving: int = 0  # uploads on their way
+    partials: dict[str, Partial] = field(default_factory=dict)  # by upload key
     starting: threading.Lock = field(default_factory=threading.Lock)
     status: str = READY
     action: str = ""
@@ -89,20 +105,26 @@ class Job:
     notes: list[str] = field(default_factory=list)
     process: Optional["subprocess.Popen[bytes]"] = None
     future: Optional["Future[None]"] = None
+    progress: Optional[dict[str, Any]] = None  # the last one read
     touched: float = field(default_factory=time.monotonic)
 
     @property
     def id(self) -> str:
         return self.folder.name
 
+    def _progress(self) -> Optional[dict[str, Any]]:
+        if self.status != RUNNING:
+            return None
+        # Windows can't read the file while run_job replaces it.
+        self.progress = _read(self.folder / PROGRESS_FILE) or self.progress
+        return self.progress
+
     def to_dict(self) -> dict[str, Any]:
         """What the page sees: names and sizes, never a path."""
         return {
             "id": self.id,
             "status": self.status,
-            "progress": _read(self.folder / PROGRESS_FILE)
-            if self.status == RUNNING
-            else None,
+            "progress": self._progress(),
             "action": self.action,
             "files": [
                 {
@@ -110,9 +132,11 @@ class Job:
                     "name": upload.path.name,
                     "kind": upload.kind,
                     "size": upload.size,
+                    "key": upload.key,
                 }
                 for number, upload in sorted(self.uploads.items())
             ],
+            "arrived": {key: part.received for key, part in self.partials.items()},
             "messages": self.messages,
             "problems": self.problems,
             "fields": self.fields,
@@ -135,7 +159,7 @@ class Jobs:
     def __init__(self) -> None:
         self._jobs: dict[str, Job] = {}
         self._lock = threading.RLock()
-        self._incoming = 0  # bytes of uploads on their way
+        self._connections = itertools.count(1)
         self._leftovers: set[Path] = set()  # folders of removed jobs
         self._turns = itertools.count(1)
         self._quick = ThreadPoolExecutor(PARALLEL_JOBS, thread_name_prefix="web-job")
@@ -178,38 +202,109 @@ class Jobs:
                 for other in self._jobs.values()
             )
 
-    def add_file(self, job: Job, name: str, size: int, source: Readable) -> int:
-        """Store `size` bytes from `source` as a new file; its number."""
+    def add_file(
+        self,
+        job: Job,
+        name: str,
+        length: int,
+        source: Readable,
+        key: str = "",
+        start: int = 0,
+    ) -> int:
+        """Store `length` bytes from `source` as a new file; its number.
+
+        With a `key`, an upload cut short stays, and a later call with the
+        same key sends the rest from byte `start` on.
+        """
         name = workspace.clean_name(name)
         kind = workspace.accepted_kind(name)
+        resumes = bool(key)
+        key = key or uuid.uuid4().hex
         with self._lock:
-            if len(job.uploads) + job.receiving >= MAX_FILES:
-                raise ValidationError(f"A job takes at most {MAX_FILES} files.")
-            workspace.check_space(size + self._incoming)
-            number = job.next_file
-            job.next_file += 1
-            job.receiving += 1
-            self._incoming += size
-        folder = job.folder / str(number)
-        path = folder / name
-        try:
-            folder.mkdir()
-            _receive(source, size, path)
             self._refuse_when_gone(job)
-            workspace.check_content(path, kind)
+            part = job.partials.get(key)
+            if part is None:
+                part = self._new_partial(job, key, name, kind, start + length)
+            if start > part.received or start + length != part.size:
+                raise ValidationError("This isn't the rest of that file. Add it again.")
+            # A dropped connection may not know it yet: this one takes over.
+            part.connection = connection = next(self._connections)
+            part.received = start
+        try:
+            with self._lock:
+                workspace.check_space(self._incoming())
+            self._receive(job, part, connection, source)
+            workspace.check_content(part.path, kind)
             with self._lock:
                 self._refuse_when_gone(job)
-                job.uploads[number] = Upload(path, kind, size)
+                del job.partials[key]
+                job.uploads[part.number] = Upload(part.path, kind, part.size, key)
+        except (ConnectionError, socket.timeout):
+            with self._lock:
+                if part.connection == connection:
+                    part.connection = 0
+            if not resumes:
+                self.drop_upload(job, key)
+            self.clean_leftovers()  # Start over may have removed the job
+            raise
         except (OSError, MaxError):
-            path.unlink(missing_ok=True)
+            self.drop_upload(job, key)
             self.clean_leftovers()
             raise
-        finally:
-            with self._lock:
-                job.receiving -= 1
-                self._incoming -= size
         job.touched = time.monotonic()
-        return number
+        return part.number
+
+    def _new_partial(
+        self, job: Job, key: str, name: str, kind: str, size: int
+    ) -> Partial:
+        if len(job.uploads) + len(job.partials) >= MAX_FILES:
+            raise ValidationError(f"A job takes at most {MAX_FILES} files.")
+        number = job.next_file
+        job.next_file += 1
+        folder = job.folder / str(number)
+        folder.mkdir()
+        job.partials[key] = Partial(folder / name, kind, size, number)
+        return job.partials[key]
+
+    def _incoming(self) -> int:
+        """Bytes still to come on the connections that are sending."""
+        return sum(
+            part.size - part.received
+            for job in self._jobs.values()
+            for part in job.partials.values()
+            if part.connection
+        )
+
+    def _receive(
+        self, job: Job, part: Partial, connection: int, source: Readable
+    ) -> None:
+        """Stream the upload to disk, so its size never sits in memory."""
+        with part.path.open("r+b" if part.path.exists() else "xb") as target:
+            target.seek(part.received)
+            while part.received < part.size:
+                left = part.size - part.received
+                chunk = source.read(min(left, CHUNK_BYTES))
+                if not chunk:
+                    raise ConnectionError("The upload stopped before the end.")
+                with self._lock:
+                    if part.connection != connection:
+                        raise ConnectionError("Another connection sends this file.")
+                    target.write(chunk)
+                    target.flush()
+                    part.received += len(chunk)
+                job.touched = time.monotonic()
+
+    def drop_upload(self, job: Job, key: str) -> None:
+        """Forget an upload that hasn't ended. Nothing to do when it has."""
+        with self._lock:
+            part = job.partials.pop(key, None)
+        if part is None:
+            return
+        part.connection = 0
+        try:
+            part.path.unlink(missing_ok=True)
+        except OSError as e:  # Windows: still open. It goes with the job.
+            logger.debug("Left an unfinished upload: %s", e)
 
     def remove_file(self, job: Job, number: int) -> None:
         with self._lock:
@@ -241,6 +336,9 @@ class Jobs:
             self._refuse_when_busy(job)
             _settle(job)  # a stopped run may still be ending
             _forget_results(job)
+            for key, part in list(job.partials.items()):
+                if not part.connection:  # the page that sent it is gone
+                    self.drop_upload(job, key)
             with self._lock:
                 job.status, job.action, job.slow = WAITING, action_id, slow
                 job.turn = next(self._turns)
@@ -287,7 +385,11 @@ class Jobs:
         with self._lock:
             jobs = list(self._jobs.values())
         for job in jobs:
-            if job.touched < oldest and job.status not in BUSY and not job.receiving:
+            if (
+                job.touched < oldest
+                and job.status not in BUSY
+                and not any(part.connection for part in job.partials.values())
+            ):
                 self.remove(job)
 
     def close(self) -> None:
@@ -382,7 +484,7 @@ def _forget_results(job: Job) -> None:
         raise ValidationError("A result is still downloading. Try again after it.")
     (job.folder / OUTCOME_FILE).unlink(missing_ok=True)
     job.results, job.messages, job.problems = [], [], []
-    job.fields, job.notes = {}, []
+    job.fields, job.notes, job.progress = {}, [], None
 
 
 def _settle(job: Job) -> None:
@@ -427,18 +529,6 @@ def _wait(
         process.wait()
         return "This took too long, so Max stopped it."
     return ""
-
-
-def _receive(source: Readable, size: int, path: Path) -> None:
-    """Stream the upload to disk, so its size never sits in memory."""
-    left = size
-    with path.open("xb") as target:
-        while left:
-            chunk = source.read(min(left, CHUNK_BYTES))
-            if not chunk:
-                raise ConnectionError("The upload stopped before the end.")
-            target.write(chunk)
-            left -= len(chunk)
 
 
 def _read(path: Path) -> Optional[dict[str, Any]]:

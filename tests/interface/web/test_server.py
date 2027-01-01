@@ -714,3 +714,127 @@ def test_too_many_jobs_are_refused_until_one_is_idle(server, browser, monkeypatc
     server.jobs.get(first).touched -= web_jobs.IDLE_SECONDS + 1
     browser.new_job()
     assert browser.json("GET", f"/api/jobs/{first}")[0] == 404
+
+
+KEY = "0123456789abcdef"
+
+
+def _begin_upload(browser, job: str, content: bytes, sent: int, key: str = KEY):
+    """An upload whose connection still stands after `sent` bytes."""
+    connection = socket.create_connection(("127.0.0.1", browser.port))
+    head = (
+        f"PUT /api/jobs/{job}/files?name=photo.jpg&key={key} HTTP/1.1\r\n"
+        f"Host: {browser.host}\r\nOrigin: http://{browser.host}\r\n"
+        f"X-Max-Request: 1\r\nCookie: {browser.cookie}\r\n"
+        f"Content-Length: {len(content)}\r\n\r\n"
+    )
+    connection.sendall(head.encode() + content[:sent])
+    return connection
+
+
+def _until(ready) -> None:
+    ends = time.monotonic() + 10
+    while not ready() and time.monotonic() < ends:
+        time.sleep(0.02)
+    assert ready()
+
+
+def _arrived(browser, job: str) -> dict:
+    return browser.json("GET", f"/api/jobs/{job}")[1]["arrived"]
+
+
+def _send_rest(browser, job: str, content: bytes, start: int):
+    path = f"/api/jobs/{job}/files?name=photo.jpg&key={KEY}&from={start}"
+    return browser.json("PUT", path, content[start:])
+
+
+def test_an_upload_goes_on_where_the_connection_dropped(server, browser, dummy_image):
+    job, content = browser.new_job(), dummy_image.read_bytes()
+    half = len(content) // 2
+
+    _begin_upload(browser, job, content, half).close()
+    _until(lambda: _arrived(browser, job) == {KEY: half})
+    status, file = _send_rest(browser, job, content, half)
+
+    assert (status, file["size"]) == (201, len(content))
+    _, shown = browser.json("GET", f"/api/jobs/{job}")
+    assert (shown["arrived"], shown["files"][0]["key"]) == ({}, KEY)
+    stored = server.jobs.get(job).uploads[file["number"]].path
+    assert stored.read_bytes() == content
+
+
+def test_a_new_connection_takes_over_from_a_silent_one(
+    server, browser, dummy_image, monkeypatch
+):
+    """A phone that changed network: Max still waits on the old connection."""
+    monkeypatch.setattr(web_jobs, "CHUNK_BYTES", 10)
+    job, content = browser.new_job(), dummy_image.read_bytes()
+    old = _begin_upload(browser, job, content, 100)
+    _until(lambda: _arrived(browser, job) == {KEY: 100})
+
+    status, file = _send_rest(browser, job, content, 50)
+    old.sendall(b"late bytes that must not land" * 10)
+    old.close()
+
+    assert status == 201
+    stored = server.jobs.get(job).uploads[file["number"]].path
+    assert stored.read_bytes() == content
+
+
+@pytest.mark.parametrize("start", [1, 200])
+def test_a_gap_or_another_length_is_refused(browser, dummy_image, start):
+    job, content = browser.new_job(), dummy_image.read_bytes()
+    _begin_upload(browser, job, content, 100).close()
+    _until(lambda: _arrived(browser, job) == {KEY: 100})
+    longer = content if start == 200 else content + b"x"
+
+    assert _send_rest(browser, job, longer, start)[0] == 400
+
+
+def test_a_resumed_upload_keeps_to_the_limit(server, browser):
+    job = browser.new_job()
+    path = f"/api/jobs/{job}/files?name=photo.jpg&key={KEY}&from={MAX_UPLOAD}"
+
+    status, reply = browser.json("PUT", path, b"more")
+
+    assert status == 400 and "over the limit" in reply["error"]
+
+
+def test_an_unfinished_upload_can_be_dropped(server, browser, dummy_image):
+    job, content = browser.new_job(), dummy_image.read_bytes()
+    _begin_upload(browser, job, content, 100).close()
+    _until(lambda: _arrived(browser, job) == {KEY: 100})
+    _until(lambda: not server.jobs.get(job).partials[KEY].connection)
+
+    assert browser.json("DELETE", f"/api/jobs/{job}/uploads/{KEY}")[0] == 200
+
+    assert _arrived(browser, job) == {}
+    assert not list((workspace.web_root() / job).rglob("photo.jpg"))
+
+
+def test_a_run_forgets_an_upload_nobody_finished(server, browser, dummy_image):
+    job, content = browser.new_job(), dummy_image.read_bytes()
+    _, file = browser.upload(job, "whole.jpg", content)
+    _begin_upload(browser, job, content, 100).close()
+    _until(lambda: _arrived(browser, job) == {KEY: 100})
+    _until(lambda: not server.jobs.get(job).partials[KEY].connection)
+
+    browser.run(job, "images.compress", [file["number"]])
+
+    assert _arrived(browser, job) == {}
+
+
+def test_a_running_job_says_how_far_it_is(tmp_path):
+    job = web_jobs.Job(tmp_path, status=web_jobs.RUNNING)
+    assert job.to_dict()["progress"] is None
+
+    (tmp_path / web_jobs.PROGRESS_FILE).write_text(
+        '{"run": 2, "runs": 3, "share": 0.5}', encoding="utf-8"
+    )
+    assert job.to_dict()["progress"] == {"run": 2, "runs": 3, "share": 0.5}
+
+    (tmp_path / web_jobs.PROGRESS_FILE).unlink()  # being replaced just now
+    assert job.to_dict()["progress"]["share"] == 0.5
+
+    job.status = web_jobs.DONE
+    assert job.to_dict()["progress"] is None

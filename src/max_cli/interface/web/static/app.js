@@ -5,6 +5,7 @@
 
 const POLL_MS = 400;
 const RETRY_MS = 3000;
+const MAX_TRIES = 5; // of an upload that gets no further
 const JOB_KEY = "max-job"; // sessionStorage: a phone reloads a page it put away
 // Types some browsers leave out of video/* and audio/*.
 const MORE_SUFFIXES = ",.mkv,.avi,.flv,.wmv,.wma,.opus,.heic";
@@ -106,18 +107,64 @@ async function upload(file, source) {
   drawFiles();
 }
 
+// crypto.randomUUID isn't there on a page without HTTPS.
+const newKey = () => [...crypto.getRandomValues(new Uint8Array(16))].map((n) => n.toString(16).padStart(2, "0")).join("");
+
+function showStatus(file, text) {
+  file.status = text;
+  if (file.sizeText) file.sizeText.textContent = text;
+}
+
+// Send the file. When the connection drops, ask how much arrived and send the
+// rest: a phone that sleeps or changes network doesn't start again.
+async function send(file, source, job) {
+  file.key = newKey();
+  let from = 0;
+  let tries = 0;
+  for (;;) {
+    try {
+      return await put(file, source, job, from);
+    } catch (error) {
+      if (!(error instanceof Unreachable) || file.removed) throw error;
+    }
+    const before = from;
+    const arrived = await askArrived(file, job);
+    if (arrived.file) return arrived.file;
+    from = arrived.bytes;
+    tries = from > before ? 0 : tries + 1;
+    if (tries >= MAX_TRIES) throw new Error("The upload keeps stopping. Add the file again.");
+  }
+}
+
+// How much of the file Max has, once it answers again.
+async function askArrived(file, job) {
+  for (;;) {
+    showStatus(file, "Waiting for the connection...");
+    await sleep(RETRY_MS);
+    if (file.removed) throw new Error("Removed");
+    try {
+      const status = await call("GET", `/api/jobs/${job}`);
+      const whole = status.files.find((other) => other.key === file.key);
+      if (whole) return { file: whole };
+      const bytes = status.arrived[file.key] || 0;
+      if (bytes < file.size) return { bytes }; // else Max is checking it
+    } catch (error) {
+      if (!(error instanceof Unreachable)) throw error;
+    }
+  }
+}
+
 // fetch can't report an upload's progress, XMLHttpRequest can.
-function send(file, source, job) {
+function put(file, source, job, from) {
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
     file.request = request;
-    request.open("PUT", `/api/jobs/${job}/files?name=${encodeURIComponent(source.name)}`);
+    request.open("PUT", `/api/jobs/${job}/files?name=${encodeURIComponent(source.name)}&key=${file.key}&from=${from}`);
     request.setRequestHeader("X-Max-Request", "1");
     request.upload.onprogress = (event) => {
-      file.status = `${Math.floor((event.loaded / event.total) * 100)}%`;
-      if (file.sizeText) file.sizeText.textContent = file.status;
+      showStatus(file, `${Math.floor(((from + event.loaded) / source.size) * 100)}%`);
     };
-    request.onerror = () => reject(new Error("The upload stopped. Try again."));
+    request.onerror = () => reject(new Unreachable("The upload stopped."));
     request.onload = () => {
       let reply = {};
       try {
@@ -128,7 +175,7 @@ function send(file, source, job) {
       if (request.status === 201) resolve(reply);
       else reject(new Error(reply.error || "The upload failed."));
     };
-    request.send(source);
+    request.send(from ? source.slice(from) : source);
   });
 }
 
@@ -137,9 +184,10 @@ async function removeFile(file) {
   if (file.request) file.request.abort();
   state.files = state.files.filter((other) => other !== file);
   drawFiles();
-  if (file.number === undefined) return;
+  if (file.number === undefined && !file.key) return;
+  const sent = file.number === undefined ? `uploads/${file.key}` : `files/${file.number}`;
   try {
-    await call("DELETE", `/api/jobs/${await state.job}/files/${file.number}`);
+    await call("DELETE", `/api/jobs/${await state.job}/${sent}`);
   } catch (error) {
     show($("notice"), error.message);
   }

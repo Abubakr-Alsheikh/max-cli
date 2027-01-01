@@ -37,7 +37,9 @@ Video and audio need FFmpeg on the computer (`max config setup-ffmpeg`), and OCR
 
 ### Long jobs
 
-Video, audio and OCR run one at a time, below normal priority, so the computer stays usable. The page says how many jobs are ahead of yours. Photos and other PDFs don't wait behind them.
+Video, audio and OCR run one at a time, below normal priority, so the computer stays usable. The page says how many jobs are ahead of yours, then shows the percentage done. A few kinds of work can't tell, so there you see only the time. Photos and other PDFs don't wait behind them.
+
+An upload that loses the connection goes on where it stopped once the phone is back, as long as the page stays open. After a reload, add the file again.
 
 You can lock your phone while the computer works. Open the page again and it shows where the job is; so does a reload in the same tab. **Stop** ends the work at once. So does stopping Max, so leave it running until the job ends.
 

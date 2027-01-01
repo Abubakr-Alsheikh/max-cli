@@ -43,6 +43,7 @@ CLEAN_EVERY_SECONDS = 60 * 60
 # One range, as players ask for: "bytes=0-1", "bytes=500-" or "bytes=-500".
 RANGE = re.compile(r"bytes=([0-9]{0,15})-([0-9]{0,15})")
 BODY_LENGTH = re.compile(r"[0-9]{1,15}")
+UPLOAD_KEY = re.compile(r"[A-Za-z0-9]{16,64}")
 
 STATIC_FOLDER = Path(__file__).parent / "static"
 STATIC_FILES = {
@@ -82,6 +83,11 @@ ROUTES = (
     ("DELETE", re.compile(JOB), "delete_job"),
     ("PUT", re.compile(JOB + r"/files"), "add_file"),
     ("DELETE", re.compile(JOB + r"/files/(?P<number>[0-9]{1,4})"), "remove_file"),
+    (
+        "DELETE",
+        re.compile(JOB + r"/uploads/(?P<key>[A-Za-z0-9]{16,64})"),
+        "drop_upload",
+    ),
     ("POST", re.compile(JOB + r"/run"), "run_job"),
     ("POST", re.compile(JOB + r"/stop"), "stop_job"),
     ("GET", re.compile(JOB + r"/results/(?P<number>[0-9]{1,4})"), "send_result"),
@@ -343,18 +349,22 @@ class Handler(BaseHTTPRequestHandler):
 
     def add_file(self, job_id: str) -> None:
         job = self._job(job_id)
-        names = parse_qs(urlsplit(self.path).query).get("name", [])
+        query = parse_qs(urlsplit(self.path).query)
+        names, key = query.get("name", []), query.get("key", [""])[0]
+        start = query.get("from", ["0"])[0]
         size = self._body_left
         if len(names) != 1:
             raise ValidationError("The file has no name.")
         if not size:
             raise ValidationError("This file is empty.")
-        if size > self.server.max_upload:
+        if (key and not UPLOAD_KEY.fullmatch(key)) or not BODY_LENGTH.fullmatch(start):
+            raise ValidationError("The upload isn't marked right.")
+        if int(start) + size > self.server.max_upload:
             raise ValidationError(
                 "This file is over the limit. max serve --max-upload changes it."
             )
         body = _Body(self.rfile, self._count_read)
-        number = self.server.jobs.add_file(job, names[0], size, body)
+        number = self.server.jobs.add_file(job, names[0], size, body, key, int(start))
         upload = job.uploads[number]
         self._reply(
             {
@@ -368,6 +378,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def _count_read(self, count: int) -> None:
         self._body_left -= count
+
+    def drop_upload(self, job_id: str, key: str) -> None:
+        self.server.jobs.drop_upload(self._job(job_id), key)
+        self._reply({"ok": True})
 
     def remove_file(self, job_id: str, number: str) -> None:
         self.server.jobs.remove_file(self._job(job_id), int(number))

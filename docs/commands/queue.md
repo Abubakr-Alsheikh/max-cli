@@ -34,7 +34,7 @@ If the process running a task stops in the middle (it crashes, you end it, or th
 
 ## status
 
-List every task in the queue with its ID, type, title, status, progress and creation time, then the counts of pending, running and failed tasks. The last line says whether a worker is running the queue. When none is and tasks are waiting, it tells you to run `max queue start`.
+List every task in the queue with its ID, type, title, status, progress (downloads, FFmpeg work and OCR fill it in as they run) and creation time, then the counts of pending, running and failed tasks. The last line says whether a worker is running the queue. When none is and tasks are waiting, it tells you to run `max queue start`.
 
 ```bash
 max queue status
