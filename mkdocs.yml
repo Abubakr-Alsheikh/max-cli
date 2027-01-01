@@ -10,6 +10,8 @@ copyright: Copyright &copy; 2026 Max CLI Team
 
 theme:
   name: material
+  logo: icon.svg
+  favicon: icon.svg
   palette:
     - scheme: default
       primary: custom

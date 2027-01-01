@@ -32,7 +32,7 @@ The app registers `max-cyber` (`theme.py`). The colours come from the maintainer
 |-------|-------|---------|
 | `$primary` (light blue) | live, important | big values, card titles, running progress |
 | `$secondary` (blue) | under the mouse | hovered borders, hover fills at 20-30%; too dark for text on a fill |
-| `$accent` (orange) | focus, where you are, highlight | the active page, selected chips, the card with the focus, today's label, the brand mark `◢◤`, the Jobs window's top edge |
+| `$accent` (orange) | focus, where you are, highlight | the active page, selected chips, the card with the focus, today's label, the brand mark `/▴\`, the Jobs window's top edge |
 | `$success` / `$warning` (yellow) / `$error` | state | done / waiting or busy / failed |
 | `$panel` | page background | set on every page |
 | `$surface` | card background | every card |
@@ -50,7 +50,7 @@ Don't redefine `$variables` in the app CSS: those reach only the app's own CSS, 
 
 ```
 ┌ page (padding 1 2, background $panel) ────────────────────────────┐
-│ ◢◤ PAGE // WHAT IT DOES                        [page controls]    │  header, height 3
+│ /▴\ PAGE // WHAT IT DOES                       [page controls]    │  header, height 3
 │ greeting or one-line help, muted                                  │
 │                                                                   │
 │ ╭ CARD TITLE ──────────╮  ╭ CARD TITLE ──────────╮                │  Grid row: grid-gutter 0 2

@@ -10,8 +10,11 @@ from datetime import datetime
 
 from textual.content import Content
 
-# Opens every page's header, before the page's name.
-HEADER_MARK = ("◢◤ ", "bold $accent")
+# Opens every page's header, before the page's name: a peak, the M of Max.
+# `web/static/icon.svg` and the web page's title draw the same one.
+HEADER_MARK = Content.assemble(
+    ("/", "bold $primary"), ("▴", "bold $accent"), ("\\ ", "bold $primary")
+)
 
 
 def markup(template: str, **values: object) -> Content:

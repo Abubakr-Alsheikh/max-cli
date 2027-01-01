@@ -18,7 +18,8 @@ h1, h2, .file-size, .size { font-family: ui-monospace, "Cascadia Mono", Consolas
 h1 { margin: 0; font-size: 20px; letter-spacing: .06em; }
 h2 { margin: 0; font-size: 14px; letter-spacing: .1em; text-transform: uppercase; color: var(--blue-text); }
 h2:focus { outline: none; }
-.mark { color: var(--orange); }
+.mark { color: var(--blue-text); }
+.mark b { color: var(--orange); }
 .dim { color: var(--dim); }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 20px; margin-bottom: 16px; }
 .card > p { margin: 8px 0 0; }

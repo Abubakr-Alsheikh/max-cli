@@ -89,7 +89,7 @@ This plan replaces the "design standard" item in `dashboard-ui-redesign.md`.
   - Charts: activity over 14 days (today in orange) and a by-type breakdown, from `widgets/charts.py`.
   - Quick launch with number keys, and a recent-activity feed.
 - [x] Download: the same style (2026-09-30).
-  - `◢◤ DOWNLOAD // MEDIA GRABBER` header. (The Simple/Advanced switch went in the second round.)
+  - `/▴\ DOWNLOAD // MEDIA GRABBER` header. (The Simple/Advanced switch went in the second round.)
   - A LINK card holds the link and Save to, full width, so paths aren't cut.
   - PREVIEW and OUTPUT cards side by side, then ADVANCED and TRANSFERS.
   - Download rows get a state-coloured left edge and a `charts.Meter` instead of Textual's ProgressBar.
