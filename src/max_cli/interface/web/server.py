@@ -200,8 +200,10 @@ def _cut(connection: Any) -> None:
     try:
         connection.shutdown(socket.SHUT_RDWR)
         # Windows wakes a thread waiting on the socket only when the socket
-        # itself is closed.
-        socket.close(connection.detach())
+        # itself is closed. macOS can lose the shutdown's wake-up when it is:
+        # the thread then waited out its timeout.
+        if sys.platform == "win32":
+            socket.close(connection.detach())
     except OSError:
         logger.debug("A connection had ended already")
 

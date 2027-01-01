@@ -572,7 +572,8 @@ def _raw(server, data: bytes) -> bytes:
 
 def test_a_bad_address_writes_nothing_to_the_terminal(server, caplog):
     host = f"127.0.0.1:{server.server_port}"
-    request = f"GET http://[\x1b]52;c;aGk=\x07/ HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"
+    # An open [ alone: older Pythons take any text between [ and ].
+    request = f"GET http://\x1b[31m\x07/ HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"
     assert _raw(server, request.encode("latin-1")).startswith(b"HTTP/1.1 400")
     status, _ = Browser(server).json(
         "POST", "/api/pair", '{"code": ' + "1" * 5001 + "}"
