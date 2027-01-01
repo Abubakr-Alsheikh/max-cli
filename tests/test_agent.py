@@ -1409,12 +1409,19 @@ def test_system_info_names_disks_memory_and_cpu():
 
 
 def test_processes_narrows_by_name():
+    import psutil
+
     from max_cli.core.agent import pc
 
-    found = json.loads(pc.processes("python"))
+    # This test's own program: "python", or "pytest" on Linux.
+    name = psutil.Process().name()
 
-    assert found["matches"] >= 1  # this test runs in one
-    assert all("python" in item["name"].casefold() for item in found["processes"])
+    found = json.loads(pc.processes(name.upper()))
+
+    assert found["matches"] >= 1
+    assert all(
+        name.casefold() in item["name"].casefold() for item in found["processes"]
+    )
 
 
 @pytest.mark.parametrize("name", ["setup.exe", "run.bat", "tool.ps1", "Mail.app"])
