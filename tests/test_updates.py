@@ -298,6 +298,9 @@ class TestNotice:
         monkeypatch.setattr(update_notice, "_is_terminal", lambda: True)
 
     def test_quiet_for_scripts_the_dashboard_and_update(self, monkeypatch):
+        # Without it a real check starts, and PyPI's answer lands in a later
+        # test's home.
+        _saved("1.1.0")
         assert update_notice.start(["video", "compress", "a.mp4"]) is not None
         assert update_notice.start([]) is None  # a bare max: the dashboard
         assert update_notice.start(["update"]) is None

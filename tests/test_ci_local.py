@@ -262,9 +262,11 @@ class TestChangedCheck:
     def test_a_conftest_or_pyproject_change_runs_everything(self, monkeypatch):
         ran = self._steps(monkeypatch, ["tests/conftest.py"])
 
-        name, command = ran[-1]
-        assert "whole suite" in name
-        assert not any(part.startswith("tests/") for part in command)
+        (name, command), (timing_name, timing) = ran[-2:]
+        assert "whole suite" in name and "timing" in timing_name
+        assert not any(part.startswith("tests/") for part in command + timing)
+        # Together they are every test: one leaves out what the other runs.
+        assert command[-2:] == ["-m", "not timing"] and timing[-2:] == ["-m", "timing"]
 
     def test_docs_alone_run_no_tests(self, monkeypatch):
         ran = self._steps(monkeypatch, ["README.md"])
