@@ -150,7 +150,7 @@ max pdf lock TARGET... --password PASSWORD [-o OUTPUT] [--recursive] [--redo]
 
 **Options:**
 
-- `--password`, `-p` - Password (required)
+- `--password`, `-p` - Password, up to 40 characters (required)
 - `-o` - Output file (default: `<name>_locked.pdf`; one PDF only)
 - `--recursive` - With a folder or pattern, look in subfolders too
 - `--redo` - With a folder or pattern, also lock PDFs that have a `_locked.pdf` already

@@ -701,3 +701,16 @@ def _form(path: Path, value: str) -> Path:
         doc.new_page().add_widget(widget)
         doc.save(path)
     return path
+
+
+def test_too_many_jobs_are_refused_until_one_is_idle(server, browser, monkeypatch):
+    monkeypatch.setattr(web_jobs, "MAX_JOBS", 2)
+    first = browser.new_job()
+    browser.new_job()
+
+    status, reply = browser.json("POST", "/api/jobs", {})
+    assert (status, "too many jobs" in reply["error"]) == (400, True)
+
+    server.jobs.get(first).touched -= web_jobs.IDLE_SECONDS + 1
+    browser.new_job()
+    assert browser.json("GET", f"/api/jobs/{first}")[0] == 404

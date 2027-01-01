@@ -118,3 +118,11 @@ def test_a_file_of_another_kind_is_refused():
 def test_actions_off_the_page_are_refused(action_id):
     with pytest.raises(ValidationError):
         forms.web_action(action_id)
+
+
+def test_a_password_too_long_for_a_pdf_is_refused_before_the_run(tmp_path):
+    action = forms.web_action("pdf.lock")
+
+    with pytest.raises(ValidationError, match="at most 40 characters"):
+        forms.runs_for(action, {"password": "x" * 41}, [tmp_path / "a.pdf"])
+    assert forms.runs_for(action, {"password": "x" * 40}, [tmp_path / "a.pdf"])

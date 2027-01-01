@@ -216,3 +216,21 @@ def test_a_stamp_fits_the_page(tmp_path, text):
     assert abs((rows[0] + rows[-1]) / 2 - pix.height / 2) < 25
     assert min(marks) > 20 and max(marks) < pix.width - 20
     assert abs((min(marks) + max(marks)) / 2 - pix.width / 2) < 10
+
+
+def test_an_image_on_every_page_is_ripped_once(tmp_path, dummy_image):
+    """A logo in the header came out once per page."""
+    import fitz
+
+    source = tmp_path / "report.pdf"
+    with fitz.open() as doc:
+        logo = 0
+        for _ in range(3):
+            page = doc.new_page()
+            logo = page.insert_image((0, 0, 50, 50), filename=dummy_image, xref=logo)
+        doc.save(source)
+    folder = tmp_path / "images"
+    folder.mkdir()
+
+    assert PDFEngine().extract_assets(source, folder) == 1
+    assert [path.stem for path in folder.iterdir()] == ["page1_img1"]

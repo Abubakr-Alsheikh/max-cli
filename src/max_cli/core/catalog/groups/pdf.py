@@ -10,7 +10,11 @@ from max_cli.core.catalog.spec import (
     ParamKind,
     Surface,
 )
-from max_cli.core.presets import PDF_COMPRESS_DPI, PDF_COMPRESS_QUALITY
+from max_cli.core.presets import (
+    PDF_COMPRESS_DPI,
+    PDF_COMPRESS_QUALITY,
+    PDF_PASSWORD_LENGTH,
+)
 
 OPS = "max_cli.core.operations.pdf"
 # The agent never gets `lock`: it would have to see your password.
@@ -239,6 +243,7 @@ GROUP = Group(
                     ParamKind.SECRET,
                     "Password needed to open the file.",
                     cli=("--password", "-p"),
+                    max_length=PDF_PASSWORD_LENGTH,
                 ),
                 _output(),
             ),

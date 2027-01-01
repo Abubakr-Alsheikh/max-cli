@@ -1,5 +1,6 @@
 import io
 import logging
+import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
@@ -37,6 +38,8 @@ OUTPUT_FORMATS: dict[str, tuple[str, str, bool]] = {
 MAX_PIXELS = 200_000_000  # a resize above this fills the memory (600 MB)
 FALLBACK_FORMAT = "png"  # for sources Max reads but doesn't write (SVG, PSD ...)
 LOSSY_FORMATS = frozenset({"JPEG", "WEBP", "AVIF"})
+MOVING_FORMATS = frozenset({"GIF", "PNG", "WEBP", "AVIF"})
+DEFAULT_FRAME_MS = 100
 # Fitting a size: the lowest quality tried before the picture shrinks, how
 # much each shrink keeps of the width and height, and how many shrinks.
 FIT_MIN_QUALITY = 20
@@ -161,8 +164,52 @@ def _encode(img: "Image.Image", image_format: str, **save_args: Any) -> bytes:
     return buffer.getvalue()
 
 
+def _keeps_motion(source_format: Optional[str], target_format: str) -> bool:
+    """Whether an animation stays one. As a PNG it stays only when it was one:
+    a GIF made into a PNG is for programs that show a still picture."""
+    if target_format == "PNG" and source_format != "PNG":
+        return False
+    return source_format in MOVING_FORMATS and target_format in MOVING_FORMATS
+
+
+def _check_pixels(size: tuple[int, int], frame_count: int) -> None:
+    if size[0] * size[1] * frame_count > MAX_PIXELS:
+        frames = f" in {frame_count} frames" if frame_count > 1 else ""
+        raise ProcessingError(
+            f"{size[0]} x {size[1]} pixels{frames} is too large. Choose a smaller size."
+        )
+
+
+def _read_frames(
+    img: "Image.Image", target_format: str
+) -> tuple[list["Image.Image"], dict[str, Any]]:
+    """Every frame of an animation as a whole picture, and the save options
+    that play them back at the same speed."""
+    from PIL import ImageOps, ImageSequence
+
+    frames, durations = [], []
+    for frame in ImageSequence.Iterator(img):
+        frame.load()  # some formats know a frame's time only now
+        durations.append(int(frame.info.get("duration") or DEFAULT_FRAME_MS))
+        frames.append(ImageOps.exif_transpose(frame).convert("RGBA"))
+    play: dict[str, Any] = {"save_all": True, "duration": durations}
+    if "loop" in img.info:
+        play["loop"] = img.info["loop"]
+    elif target_format == "WEBP":
+        play["loop"] = 1  # a GIF with no loop plays once; WebP's 0 is forever
+    if all(frame.getchannel("A").getextrema()[0] == 255 for frame in frames):
+        frames = [frame.convert("RGB") for frame in frames]
+    elif target_format == "GIF":
+        play["disposal"] = 2  # else the frame before shows through the holes
+    return frames, play
+
+
 def fit_in_bytes(
-    img: "Image.Image", image_format: str, max_bytes: int, quality: int
+    img: "Image.Image",
+    image_format: str,
+    max_bytes: int,
+    quality: int,
+    play: Optional[dict[str, Any]] = None,
 ) -> tuple[bytes, bool]:
     """`img` encoded in a lossy format at the best quality that fits
     `max_bytes`, never above `quality`.
@@ -170,15 +217,17 @@ def fit_in_bytes(
     When even FIT_MIN_QUALITY is too big, the picture shrinks by
     FIT_SHRINK_STEP and the search runs again, up to FIT_SHRINK_TRIES times.
     Returns the bytes and whether they fit (the smallest try when none did).
+    `play` holds an animation's other frames and its save options.
     """
     from PIL import Image
 
+    play = dict(play or {})
     smallest = b""
     for _ in range(FIT_SHRINK_TRIES + 1):
         low, high, best = FIT_MIN_QUALITY, max(quality, FIT_MIN_QUALITY), b""
         while low <= high:
             middle = (low + high) // 2
-            data = _encode(img, image_format, quality=middle, optimize=True)
+            data = _encode(img, image_format, quality=middle, optimize=True, **play)
             if not smallest or len(data) < len(smallest):
                 smallest = data
             if len(data) <= max_bytes:
@@ -188,13 +237,16 @@ def fit_in_bytes(
         if best:
             return best, True
         width, height = img.size
-        img = img.resize(
-            (
-                max(1, int(width * FIT_SHRINK_STEP)),
-                max(1, int(height * FIT_SHRINK_STEP)),
-            ),
-            resample=Image.Resampling.LANCZOS,
+        smaller = (
+            max(1, int(width * FIT_SHRINK_STEP)),
+            max(1, int(height * FIT_SHRINK_STEP)),
         )
+        img = img.resize(smaller, resample=Image.Resampling.LANCZOS)
+        if play:
+            play["append_images"] = [
+                frame.resize(smaller, resample=Image.Resampling.LANCZOS)
+                for frame in play["append_images"]
+            ]
     return smallest, False
 
 
@@ -307,7 +359,9 @@ class ImageEngine:
 
         `max_bytes` makes the file fit that size: the best quality that fits,
         then a smaller picture if needed. A format without a quality setting
-        (PNG, GIF ...) becomes WebP when it has transparency, else JPEG.
+        (PNG, GIF ...) becomes WebP when it moves or has transparency, else
+        JPEG. An animation keeps its frames when the result's format can hold
+        them; `still` in the answer says when it couldn't.
         """
         from PIL import Image, ImageOps, features
 
@@ -322,6 +376,25 @@ class ImageEngine:
             raise FileNotFoundError(f"File not found: {input_path}")
 
         with open_image(input_path) as img:
+            # A format Max doesn't write (an SVG, a PSD) becomes a PNG.
+            target_format, target_ext, keeps_alpha = _output_format(
+                force_format, output_path, input_path
+            )
+            source_format = img.format
+            frame_count = (
+                getattr(img, "n_frames", 1) if source_format in MOVING_FORMATS else 1
+            )
+            moving = frame_count > 1 and _keeps_motion(source_format, target_format)
+            if max_bytes and target_format not in LOSSY_FORMATS:
+                target_format, target_ext, keeps_alpha = OUTPUT_FORMATS[
+                    "webp" if moving or _has_alpha(img) else "jpg"
+                ]
+            frames: list[Image.Image] = []
+            play: dict[str, Any] = {}
+            if moving:
+                _check_pixels(img.size, frame_count)
+                frames, play = _read_frames(img, target_format)
+                img = frames[0]
             img = ImageOps.exif_transpose(img)
             original_size = input_path.stat().st_size
             original_dims = img.size
@@ -349,22 +422,10 @@ class ImageEngine:
 
             if new_size:
                 new_size = (max(1, new_size[0]), max(1, new_size[1]))
-                if new_size[0] * new_size[1] > MAX_PIXELS:
-                    raise ProcessingError(
-                        f"{new_size[0]} x {new_size[1]} pixels is too large."
-                        " Choose a smaller size."
-                    )
+                _check_pixels(new_size, len(frames) or 1)
                 img = img.resize(new_size, resample=LANCZOS)
 
-            # --- 2. Format Determination ---
-            # A format Max doesn't write (an SVG, a PSD) becomes a PNG.
-            target_format, target_ext, keeps_alpha = _output_format(
-                force_format, output_path, input_path
-            )
-            if max_bytes and target_format not in LOSSY_FORMATS:
-                target_format, target_ext, keeps_alpha = OUTPUT_FORMATS[
-                    "webp" if _has_alpha(img) else "jpg"
-                ]
+            # --- 2. Format ---
             if target_format == "AVIF" and not features.check("avif"):
                 raise ProcessingError(
                     "This Pillow can't write AVIF. Update it: pip install -U pillow"
@@ -375,10 +436,10 @@ class ImageEngine:
             output_path = output_path.with_suffix(target_ext)
 
             # --- 3. Save Logic ---
-            save_args = {"optimize": True}
+            save_args: dict[str, Any] = {"optimize": True}
 
             # Lossy PNG Quantization
-            if target_format == "PNG" and quantize_png:
+            if target_format == "PNG" and quantize_png and not moving:
                 if img.mode not in ["RGB", "L"]:
                     img = img.convert("RGBA")
                 img = img.quantize(
@@ -393,9 +454,17 @@ class ImageEngine:
             if strip_exif:
                 # Rebuild image to drop all hidden metadata blocks
                 img = _pixels_only(img)
+            if moving:
+                others = [
+                    frame.resize(img.size, resample=LANCZOS) for frame in frames[1:]
+                ]
+                play["append_images"] = (
+                    [_pixels_only(frame) for frame in others] if strip_exif else others
+                )
+                save_args.update(play)
             fits = None
             if max_bytes:
-                data, fits = fit_in_bytes(img, target_format, max_bytes, quality)
+                data, fits = fit_in_bytes(img, target_format, max_bytes, quality, play)
                 with open(output_path, "wb") as output_file:
                     output_file.write(data)
             else:
@@ -404,9 +473,18 @@ class ImageEngine:
                 except OSError:
                     # A mode the format can't hold (CMYK as PNG, 16-bit as GIF).
                     img.convert("RGBA").save(output_path, target_format, **save_args)
+            if (
+                moving
+                and target_format == source_format == "GIF"
+                and img.size == original_dims
+                and output_path.stat().st_size > original_size
+            ):
+                # Made by a better GIF writer: nothing to gain, so keep it.
+                shutil.copyfile(input_path, output_path)
 
         return {
             "fits": fits,
+            "still": frame_count > 1 and not moving,
             "file_name": input_path.name,
             "original_size": self.get_size_str(original_size),
             "final_size": self.get_size_str(output_path.stat().st_size),

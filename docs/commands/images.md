@@ -7,6 +7,8 @@ Every `max images` command takes one file or one folder (not a list or a pattern
 
 Max reads JPG, PNG, WebP, AVIF, GIF, BMP, TIFF, ICO, TGA, PSD and SVG. It draws an SVG at least 1024 pixels on its longest side, with its transparency, masks and filters. HEIC and HEIF photos need one more package: `pip install pillow-heif`. A result in a format that can't hold transparency (JPG, BMP) gets a white background where the image was transparent.
 
+An animated GIF, PNG, WebP or AVIF keeps its frames and speed when the result is a GIF, WebP or AVIF. Other formats hold one picture: Max keeps the first frame and says so. A GIF made into a PNG becomes a still picture too.
+
 If an image fails (a damaged file, for example), Max reports it and carries on with the rest. A missing path, a folder with no images, or an unknown `--to` format stops the command with exit code 1.
 
 The dashboard's Images page (`5`) has a form for each command. When you pick an image on another page, such as Files, an **Open on the Images page** button takes it there.

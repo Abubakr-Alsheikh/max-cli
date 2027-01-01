@@ -148,6 +148,10 @@ def run(folder: Path, action_id: str, runs: list[dict[str, Any]]) -> dict[str, A
         )
         if result.details.get("over_size"):
             notes.append(f"{name or 'A result'} is still over the size you asked for.")
+        notes += [
+            f"{still} moves, but this format holds one picture: Max kept the first."
+            for still in result.details.get("stills") or []
+        ]
         notes += [str(note) for note in result.details.get("differences") or []]
     if len(files) > 1 and sum(path.stat().st_size for path in files) < MAX_ZIP_BYTES:
         _zip_all(files, folder / ALL_RESULTS_FILE)

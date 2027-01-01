@@ -99,6 +99,7 @@ class Param:
     # own checks.
     minimum: Optional[int] = None
     maximum: Optional[int] = None
+    max_length: Optional[int] = None  # of a text, for the web page too
 
     @property
     def required(self) -> bool:

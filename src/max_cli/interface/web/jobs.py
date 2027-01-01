@@ -35,6 +35,8 @@ PARALLEL_SLOW_JOBS = 1
 SLOW_KINDS = frozenset({VIDEO, AUDIO})
 RUN_TIMEOUT_SECONDS = 30 * 60  # for the quick ones; a long video may take hours
 MAX_FILES = 100
+MAX_JOBS = 200  # a page makes one for each set of files
+IDLE_SECONDS = 60 * 60  # a job untouched for this long may go to make room
 FILES_FREE_SECONDS = 3  # how long a closed connection may hold its file
 CHUNK_BYTES = 1024 * 1024
 
@@ -136,8 +138,16 @@ class Jobs:
         workspace.sweep()
 
     def create(self) -> Job:
-        job = Job(workspace.new_job_folder())
         with self._lock:
+            crowded = len(self._jobs) >= MAX_JOBS
+        if crowded:
+            self._remove_untouched(IDLE_SECONDS)
+        with self._lock:
+            if len(self._jobs) >= MAX_JOBS:
+                raise ValidationError(
+                    "Max has too many jobs open. Press Start over on another page."
+                )
+            job = Job(workspace.new_job_folder())
             self._jobs[job.id] = job
         return job
 
@@ -260,15 +270,18 @@ class Jobs:
 
     def remove_old(self) -> None:
         """Delete jobs nobody touched for a day."""
-        oldest = time.monotonic() - workspace.KEEP_SECONDS
-        with self._lock:
-            jobs = list(self._jobs.values())
-        for job in jobs:
-            if job.touched < oldest and job.status not in BUSY:
-                self.remove(job)
+        self._remove_untouched(workspace.KEEP_SECONDS)
         with self._lock:
             keep = frozenset(job.folder for job in self._jobs.values())
         workspace.sweep(keep)
+
+    def _remove_untouched(self, seconds: float) -> None:
+        oldest = time.monotonic() - seconds
+        with self._lock:
+            jobs = list(self._jobs.values())
+        for job in jobs:
+            if job.touched < oldest and job.status not in BUSY and not job.receiving:
+                self.remove(job)
 
     def close(self) -> None:
         """Stop everything and delete the files: nothing can reach them once

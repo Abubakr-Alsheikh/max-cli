@@ -360,13 +360,15 @@ class PDFEngine:
         self, input_path: Path, output_dir: Path, extract_images: bool = True
     ) -> int:
         """
-        Rips images out of the PDF and saves them to a folder.
+        Rips images out of the PDF and saves them to a folder. An image
+        used on several pages (a logo) is saved once, named after the first.
         Returns count of extracted items.
         """
         import fitz
 
         doc = fitz.open(input_path)
         count = 0
+        saved: set[int] = set()
 
         if extract_images:
             for page_index in range(len(doc)):
@@ -375,6 +377,9 @@ class PDFEngine:
 
                 for img_index, img in enumerate(image_list):
                     xref = img[0]
+                    if xref in saved:
+                        continue
+                    saved.add(xref)
                     base_image = doc.extract_image(xref)
                     image_bytes = base_image["image"]
                     ext = base_image["ext"]

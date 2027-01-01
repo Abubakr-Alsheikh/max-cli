@@ -142,6 +142,12 @@ def _plain(param: Param, value: Any) -> Any:
 def _check_limits(action: Action, args: Mapping[str, Any]) -> None:
     for param in action.params:
         value = args.get(param.name)
+        # Said here and not by the field: a browser cuts a pasted password
+        # to the limit without a word.
+        if param.max_length is not None and len(str(value)) > param.max_length:
+            raise ValidationError(
+                f"{_words(param.name)} can have at most {param.max_length} characters."
+            )
         if not isinstance(value, (int, float)) or isinstance(value, bool):
             continue
         if not math.isfinite(value):  # "nan" passes any comparison below

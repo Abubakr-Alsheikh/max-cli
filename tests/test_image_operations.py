@@ -156,3 +156,91 @@ def test_convert_takes_an_svg_and_the_new_formats(tmp_path):
     assert result.ok, result.message
     assert result.output_files == [tmp_path / "logo_opt.png"]
     assert gif.output_files == [tmp_path / "logo_opt.gif"]
+
+
+def _animation(path: Path, colours=("red", "lime", "blue"), **save) -> Path:
+    frames = [Image.new("RGB", (60, 40), colour) for colour in colours]
+    frames[0].save(
+        path, save_all=True, append_images=frames[1:], duration=[200, 300, 400], **save
+    )
+    return path
+
+
+class TestAnimations:
+    """Every image action used to keep only an animation's first frame."""
+
+    @pytest.mark.parametrize(
+        "run, suffix",
+        [
+            (lambda gif: images.compress(gif), ".gif"),
+            (lambda gif: images.resize(gif, width=30), ".gif"),
+            (lambda gif: images.convert(gif, to="webp"), ".webp"),
+            (lambda gif: images.strip(gif), ".gif"),
+            (lambda gif: images.compress(gif, size="100KB"), ".webp"),
+        ],
+    )
+    def test_an_animation_keeps_its_frames_and_speed(self, tmp_path, run, suffix):
+        result = run(_animation(tmp_path / "wave.gif", loop=0))
+
+        assert result.ok, result.message
+        (output,) = result.output_files
+        assert output.suffix == suffix
+        with Image.open(output) as moved:
+            assert moved.n_frames == 3
+            assert moved.info["loop"] == 0
+            times, colours = [], []
+            for number in range(3):
+                moved.seek(number)
+                moved.load()
+                times.append(moved.info["duration"])
+                colours.append(moved.convert("RGB").getpixel((5, 5)))
+        assert times == [200, 300, 400]
+        assert [max(range(3), key=colour.__getitem__) for colour in colours] == [
+            0,
+            1,
+            2,
+        ]
+        assert result.details["stills"] == []
+
+    def test_holes_stay_holes(self, tmp_path):
+        """Without clearing between frames, each shows through the next."""
+        frames = []
+        for left in (0, 20, 40):
+            frame = Image.new("RGBA", (60, 40), (0, 0, 0, 0))
+            frame.paste((255, 0, 0, 255), (left, 0, left + 20, 40))
+            frames.append(frame)
+        gif = tmp_path / "dot.gif"
+        frames[0].save(gif, save_all=True, append_images=frames[1:], disposal=2)
+
+        result = images.resize(gif, width=30)
+
+        with Image.open(result.output_files[0]) as moved:
+            moved.seek(2)
+            last = moved.convert("RGBA")
+        assert last.getpixel((2, 10))[3] == 0
+        assert last.getpixel((25, 10))[3] == 255
+
+    @pytest.mark.parametrize("to", ["jpg", "png"])
+    def test_a_still_format_says_what_it_dropped(self, tmp_path, to):
+        result = images.convert(_animation(tmp_path / "wave.gif"), to=to)
+
+        assert result.ok
+        assert result.details["stills"] == ["wave.gif"]
+        assert "1 animated" in result.message
+
+    def test_a_gif_never_grows_when_compressed(self, tmp_path):
+        gif = _animation(tmp_path / "wave.gif")
+
+        result = images.compress(gif)
+
+        assert result.output_files[0].stat().st_size <= gif.stat().st_size
+
+    def test_too_long_an_animation_is_refused(self, tmp_path, monkeypatch):
+        from max_cli.core.engines import image_processor
+
+        monkeypatch.setattr(image_processor, "MAX_PIXELS", 60 * 40 * 2)
+
+        result = images.compress(_animation(tmp_path / "wave.gif"))
+
+        assert not result.ok
+        assert "in 3 frames is too large" in result.details["failed"][0]["error"]

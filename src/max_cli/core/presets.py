@@ -54,6 +54,7 @@ DEFAULT_CONCAT_METHOD = "fast"
 # --- pdf --------------------------------------------------------------------
 PDF_COMPRESS_DPI = 150
 PDF_COMPRESS_QUALITY = 80
+PDF_PASSWORD_LENGTH = 40  # the longest a PDF takes
 
 # --- images and audio metadata ----------------------------------------------
 STRIP_IMAGE_METADATA = True
