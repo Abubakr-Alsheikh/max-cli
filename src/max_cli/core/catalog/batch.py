@@ -28,14 +28,13 @@ from typing import Any, Callable, Optional
 
 from max_cli.common.exceptions import ValidationError
 from max_cli.common.file_kinds import kind_of
-from max_cli.common.typed_path import typed_path
+from max_cli.common.typed_path import is_hidden, is_pattern, typed_path
 from max_cli.core.catalog import runner
 from max_cli.core.catalog.runner import _is_empty, _list_items, coerce_args
 from max_cli.core.catalog.spec import Action, Param
 from max_cli.core.engines.task_queue import TaskItem
 from max_cli.core.operations.result import ActionResult
 
-WILDCARDS = frozenset("*?[")
 # Params that name where one file's result goes: a batch saves each result
 # next to its file instead.
 OUTPUT_PARAMS = ("output", "output_dir")
@@ -72,7 +71,7 @@ def is_batch(action: Action, raw_args: Mapping[str, Any]) -> bool:
     if len(items) != 1:
         return len(items) > 1
     path = typed_path(str(items[0]))
-    return _is_pattern(path) or path.is_dir()
+    return is_pattern(path) or path.is_dir()
 
 
 def expand_each(
@@ -92,7 +91,7 @@ def expand_each(
         path = typed_path(str(item))
         if path.is_dir():
             found += _folder_files(path, param, recursive)
-        elif _is_pattern(path):
+        elif is_pattern(path):
             found += _pattern_files(path, recursive)
         else:
             named.append(path)
@@ -284,12 +283,6 @@ def _items(value: Any) -> list[Any]:
     return _list_items(value)
 
 
-def _is_pattern(path: Path) -> bool:
-    """A name with wildcards that names nothing itself: "Song [Live].mp4"
-    is a file when it exists, and a pattern only when it doesn't."""
-    return bool(WILDCARDS & set(path.name)) and not path.exists()
-
-
 def _folder_files(folder: Path, param: Param, recursive: bool) -> list[Path]:
     try:
         entries = folder.rglob("*") if recursive else folder.iterdir()
@@ -297,7 +290,7 @@ def _folder_files(folder: Path, param: Param, recursive: bool) -> list[Path]:
             entry
             for entry in entries
             if entry.is_file()
-            and not _hidden(entry, folder)
+            and not is_hidden(entry, folder)
             and (not param.kinds or kind_of(entry) in param.kinds)
         )
     except OSError as e:
@@ -308,12 +301,8 @@ def _pattern_files(pattern: Path, recursive: bool) -> list[Path]:
     folder = pattern.parent
     matches = folder.rglob(pattern.name) if recursive else folder.glob(pattern.name)
     return sorted(
-        entry for entry in matches if entry.is_file() and not _hidden(entry, folder)
+        entry for entry in matches if entry.is_file() and not is_hidden(entry, folder)
     )
-
-
-def _hidden(entry: Path, root: Path) -> bool:
-    return any(part.startswith(".") for part in entry.relative_to(root).parts)
 
 
 def _unique(paths: list[Path]) -> list[Path]:

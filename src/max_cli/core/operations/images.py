@@ -7,19 +7,22 @@ to get batch progress events; pass `engine` to reuse an ImageEngine.
 Output naming, the same for every caller:
 - a file `photo.jpg` gives `photo_opt.jpg` next to it;
 - a folder `photos/` gives `photos_optimized/` next to it, with each image
-  under its own name.
+  under its own name (and in its own subfolder, with `recursive`);
+- a pattern `*.png` counts as the files it matches.
 """
 
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, Optional, Union
 
 from max_cli.common.exceptions import (
     ProcessingError,
     ResourceNotFoundError,
     ValidationError,
 )
+from max_cli.common.typed_path import is_hidden, is_pattern
 from max_cli.core.operations.result import ActionResult
 from max_cli.core.presets import IMAGE_FORMATS, STRIP_IMAGE_METADATA
 
@@ -31,6 +34,9 @@ FORMAT_ALIASES = {"jpeg": "jpg", "tif": "tiff"}
 SINGLE_FILE_SUFFIX = "_opt"
 BATCH_FOLDER_SUFFIX = "_optimized"
 QUALITY_RANGE = range(1, 101)
+# What to work on when no image is named: the current folder.
+HERE = (Path("."),)
+Targets = Union[Path, Sequence[Path]]
 
 
 def _engine(engine: Optional["ImageEngine"]) -> "ImageEngine":
@@ -41,10 +47,10 @@ def _engine(engine: Optional["ImageEngine"]) -> "ImageEngine":
     return ImageEngine()
 
 
-def resolve_batch(target: Path) -> tuple[list[Path], Path]:
+def resolve_batch(target: Path, recursive: bool = False) -> tuple[list[Path], Path]:
     """The images to process and the folder their results go to.
 
-    A folder yields its own images, not those in subfolders.
+    A folder yields its own images, and those in subfolders with `recursive`.
     """
     # Resolve first: Path(".").name is "", which made the folder "_optimized".
     target = target.expanduser().resolve()
@@ -56,10 +62,77 @@ def resolve_batch(target: Path) -> tuple[list[Path], Path]:
 
     images = sorted(
         path
-        for path in target.iterdir()
-        if path.is_file() and path.suffix.lower() in ImageEngine.SUPPORTED_EXTENSIONS
+        for path in (target.rglob("*") if recursive else target.iterdir())
+        if path.is_file()
+        and path.suffix.lower() in ImageEngine.SUPPORTED_EXTENSIONS
+        and not (recursive and _not_an_input(path, target))
     )
     return images, target.parent / f"{target.name}{BATCH_FOLDER_SUFFIX}"
+
+
+def _not_an_input(image: Path, root: Path) -> bool:
+    """A hidden file, or a result of an earlier run on a subfolder."""
+    folders = image.relative_to(root).parts[:-1]
+    return is_hidden(image, root) or any(
+        folder.endswith(BATCH_FOLDER_SUFFIX) for folder in folders
+    )
+
+
+@dataclass(frozen=True)
+class _Job:
+    """One image, and the folder and name (no suffix) of its result."""
+
+    image: Path
+    folder: Path
+    name: str
+
+
+def _pattern_images(pattern: Path, recursive: bool) -> list[Path]:
+    """The images a pattern matches, without Max's own earlier results."""
+    from max_cli.core.engines.image_processor import ImageEngine
+
+    folder = pattern.parent
+    found = folder.rglob(pattern.name) if recursive else folder.glob(pattern.name)
+    images = sorted(
+        path
+        for path in found
+        if path.is_file()
+        and path.suffix.lower() in ImageEngine.SUPPORTED_EXTENSIONS
+        and not _not_an_input(path, folder)
+    )
+    sources = {(path.parent, path.stem) for path in images}
+    return [
+        path
+        for path in images
+        if not path.stem.endswith(SINGLE_FILE_SUFFIX)
+        or (path.parent, path.stem[: -len(SINGLE_FILE_SUFFIX)]) not in sources
+    ]
+
+
+def _jobs(targets: Targets, recursive: bool) -> list[_Job]:
+    """What to run for the files, folders and patterns given. An image named
+    twice runs once."""
+    jobs: dict[Path, _Job] = {}
+    for target in [targets] if isinstance(targets, Path) else targets:
+        target = target.expanduser()
+        if is_pattern(target):
+            for image in _pattern_images(target.absolute(), recursive):
+                jobs.setdefault(image, _beside(image))
+            continue
+        images, out_dir = resolve_batch(target, recursive)
+        root = target.resolve()
+        for image in images:
+            job = (
+                _beside(image)
+                if image == root
+                else _Job(image, out_dir / image.relative_to(root).parent, image.stem)
+            )
+            jobs.setdefault(image, job)
+    return list(jobs.values())
+
+
+def _beside(image: Path) -> _Job:
+    return _Job(image, image.parent, f"{image.stem}{SINGLE_FILE_SUFFIX}")
 
 
 def _workers(workers: Optional[int]) -> int:
@@ -68,36 +141,42 @@ def _workers(workers: Optional[int]) -> int:
     return max(1, workers if workers is not None else settings.MAX_WORKERS)
 
 
+def _shown(targets: Targets) -> str:
+    listed = [targets] if isinstance(targets, Path) else targets
+    return ", ".join(str(target.expanduser().resolve()) for target in listed)
+
+
 def _run_batch(
-    target: Path,
+    target: Targets,
     label: str,
     workers: Optional[int],
     engine: Optional["ImageEngine"],
     emitter: Optional["EventEmitter"],
+    recursive: bool,
     **engine_options: Any,
 ) -> ActionResult:
     from max_cli.common.concurrent import process_batch_parallel
 
-    images, out_dir = resolve_batch(target)
+    jobs = {job.image: job for job in _jobs(target, recursive)}
+    images = list(jobs)
     if not images:
-        return ActionResult(False, f"No images found in {target.resolve()}")
-    single_file = images == [target.expanduser().resolve()]
-    out_dir.mkdir(exist_ok=True)
+        return ActionResult(False, f"No images found in {_shown(target)}")
+    out_dirs = sorted({job.folder for job in jobs.values()})
+    for folder in out_dirs:
+        folder.mkdir(parents=True, exist_ok=True)
     image_engine = _engine(engine)
 
     # photo.png and photo.jpg both become photo.jpg when the format changes:
     # images sharing a name keep their old type in it (photo_png.jpg).
-    stems = Counter(image.stem.lower() for image in images)
+    names = Counter((job.folder, job.name.lower()) for job in jobs.values())
 
     def process(image: Path) -> dict[str, Any]:
-        if single_file:
-            name = f"{image.stem}{SINGLE_FILE_SUFFIX}{image.suffix}"
-        elif stems[image.stem.lower()] > 1:
-            name = f"{image.stem}_{image.suffix.lstrip('.').lower()}{image.suffix}"
-        else:
-            name = image.name
+        job = jobs[image]
+        name = job.name
+        if names[job.folder, name.lower()] > 1:
+            name = f"{name}_{image.suffix.lstrip('.').lower()}"
         return image_engine.process_single_image(
-            image, out_dir / name, **engine_options
+            image, job.folder / f"{name}{image.suffix}", **engine_options
         )
 
     results = process_batch_parallel(
@@ -106,7 +185,7 @@ def _run_batch(
     done = [result for result in results if "error" not in result]
     failed = [result for result in results if "error" in result]
     details = {
-        "output_dir": str(out_dir),
+        "output_dir": str(out_dirs[0]),
         "processed": [
             {
                 "file_name": result["file_name"],
@@ -127,7 +206,10 @@ def _run_batch(
     }
     if not done:
         return ActionResult(False, f"{label} failed for every image.", details=details)
-    message = f"Output saved to: {out_dir}"
+    message = f"Output saved to: {out_dirs[0]}"
+    if len(out_dirs) > 1:
+        more = len(out_dirs) - 1
+        message += f" and {more} more folder{'s' if more != 1 else ''}"
     if failed:
         message += f" ({len(failed)} of {len(images)} images failed)"
     if details["over_size"]:
@@ -143,7 +225,7 @@ def _run_batch(
 
 
 def compress(
-    target: Path = Path("."),
+    target: Targets = HERE,
     quality: Optional[int] = None,
     scale: Optional[int] = None,
     max_dim: Optional[int] = None,
@@ -152,6 +234,7 @@ def compress(
     strip: bool = STRIP_IMAGE_METADATA,
     workers: Optional[int] = None,
     size: Optional[str] = None,
+    recursive: bool = False,
     *,
     engine: Optional["ImageEngine"] = None,
     emitter: Optional["EventEmitter"] = None,
@@ -177,6 +260,7 @@ def compress(
         workers,
         engine,
         emitter,
+        recursive,
         quality=quality,
         scale=scale,
         max_dim=max_dim,
@@ -188,11 +272,12 @@ def compress(
 
 
 def resize(
-    target: Path = Path("."),
+    target: Targets = HERE,
     width: Optional[int] = None,
     height: Optional[int] = None,
     scale: Optional[int] = None,
     workers: Optional[int] = None,
+    recursive: bool = False,
     *,
     engine: Optional["ImageEngine"] = None,
     emitter: Optional["EventEmitter"] = None,
@@ -205,6 +290,7 @@ def resize(
         workers,
         engine,
         emitter,
+        recursive,
         width=width,
         height=height,
         scale=scale,
@@ -212,9 +298,10 @@ def resize(
 
 
 def convert(
-    target: Path = Path("."),
+    target: Targets = HERE,
     to: Optional[str] = None,  # required; None only because target has a default
     workers: Optional[int] = None,
+    recursive: bool = False,
     *,
     engine: Optional["ImageEngine"] = None,
     emitter: Optional["EventEmitter"] = None,
@@ -230,19 +317,28 @@ def convert(
             f"Unknown format '{to}'. Choose one of: {', '.join(IMAGE_FORMATS)}."
         )
     return _run_batch(
-        target, "Converting", workers, engine, emitter, force_format=image_format
+        target,
+        "Converting",
+        workers,
+        engine,
+        emitter,
+        recursive,
+        force_format=image_format,
     )
 
 
 def strip(
-    target: Path = Path("."),
+    target: Targets = HERE,
     workers: Optional[int] = None,
+    recursive: bool = False,
     *,
     engine: Optional["ImageEngine"] = None,
     emitter: Optional["EventEmitter"] = None,
 ) -> ActionResult:
     """Remove GPS and other EXIF data."""
-    return _run_batch(target, "Stripping", workers, engine, emitter, strip_exif=True)
+    return _run_batch(
+        target, "Stripping", workers, engine, emitter, recursive, strip_exif=True
+    )
 
 
 # --- describing a file or folder (the dashboard's Images page) ---------------

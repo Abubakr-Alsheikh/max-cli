@@ -60,8 +60,8 @@ def test_one_run_per_file():
     action = forms.web_action("images.resize")
     runs = forms.runs_for(action, {"width": "50"}, [Path("a.png"), Path("b.jpg")])
     assert runs == [
-        {"width": "50", "target": "a.png"},
-        {"width": "50", "target": "b.jpg"},
+        {"width": "50", "target": ["a.png"]},
+        {"width": "50", "target": ["b.jpg"]},
     ]
 
 

@@ -23,9 +23,11 @@ def _target() -> Param:
     return Param(
         "target",
         ParamKind.FILE,
-        "An image, or a folder of images. A folder's results go to"
-        " <folder>_optimized next to it.",
-        default=Path("."),
+        "Images, folders of images, or patterns such as *.png. A folder's"
+        " results go to <folder>_optimized next to it.",
+        default=(Path("."),),
+        multiple=True,
+        separate=True,
         kinds=(file_kinds.IMAGE,),
     )
 
@@ -37,6 +39,17 @@ def _workers() -> Param:
         "Images to process at once.",
         default=Setting("MAX_WORKERS"),
         cli=("-j",),
+        advanced=True,
+    )
+
+
+def _recursive() -> Param:
+    return Param(
+        "recursive",
+        ParamKind.BOOL,
+        "With a folder or pattern: look in subfolders too.",
+        default=False,
+        cli=("--recursive",),
         advanced=True,
     )
 
@@ -123,6 +136,7 @@ GROUP = Group(
                     default=None,
                     cli=("--size",),
                 ),
+                _recursive(),
             ),
         ),
         Action(
@@ -167,6 +181,7 @@ GROUP = Group(
                     maximum=MAX_SCALE_PERCENT,
                 ),
                 _workers(),
+                _recursive(),
             ),
         ),
         Action(
@@ -190,6 +205,7 @@ GROUP = Group(
                     cli=("--to",),
                 ),
                 _workers(),
+                _recursive(),
             ),
         ),
         Action(
@@ -202,7 +218,7 @@ GROUP = Group(
             ),
             summary="Remove GPS and other EXIF data from images, for privacy.",
             operation=f"{OPS}:strip",
-            params=(_target(), _workers()),
+            params=(_target(), _workers(), _recursive()),
         ),
     ),
 )

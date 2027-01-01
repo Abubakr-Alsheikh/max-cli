@@ -46,7 +46,7 @@ max pdf ocr scans/ --redo
 - A name that exists is a file, even with brackets in it (`"Song [Live].mp4"`).
 - One failed file doesn't stop the others, and the command exits with code 1.
 
-Commands that take batches: the `max video` commands except `concat`, `record`, `stream` and `preview`; `max audio compress`, `denoise` and `clear`; `max pdf split`, `lock`, `rip`, `ocr`, `form-flatten` and `optimize`; `max files backup`. `max images` commands work on folders on their own.
+Commands that take batches: the `max video` commands except `concat`, `record`, `stream` and `preview`; `max audio compress`, `denoise` and `clear`; `max pdf split`, `lock`, `rip`, `ocr`, `form-flatten` and `optimize`; `max files backup`. `max images` commands do too, and put a folder's results in `<folder>_optimized`.
 
 ## Background jobs
 

@@ -45,6 +45,8 @@ def _cli_commands(group_name: str) -> dict[str, Any]:
 
 
 def _normalize(value: Any) -> Any:
+    if isinstance(value, (list, tuple)):
+        return [_normalize(item) for item in value]
     return str(value) if isinstance(value, Path) else value
 
 

@@ -22,10 +22,16 @@ def _param_schema(param: Param) -> dict[str, Any]:
         schema["format"] = "password"
     default = None if param.required else param.resolved_default()
     if default is not None:
-        schema["default"] = str(default) if schema["type"] == "string" else default
+        if param.multiple:
+            default = [str(item) for item in default]
+        elif schema["type"] == "string":
+            default = str(default)
+        schema["default"] = default
     if param.multiple:
-        description = schema.pop("description")
-        schema = {"type": "array", "items": schema, "description": description}
+        whole = {
+            key: schema.pop(key) for key in ("description", "default") if key in schema
+        }
+        schema = {"type": "array", "items": schema, **whole}
     return schema
 
 
