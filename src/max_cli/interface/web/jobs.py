@@ -19,7 +19,11 @@ from max_cli.common.exceptions import MaxError, ResourceNotFoundError, Validatio
 from max_cli.common.file_kinds import AUDIO, VIDEO
 from max_cli.interface.web import forms, workspace
 from max_cli.interface.web.process_tree import end_tree
-from max_cli.interface.web.run_job import ALL_RESULTS_FILE, OUTCOME_FILE
+from max_cli.interface.web.run_job import (
+    ALL_RESULTS_FILE,
+    OUTCOME_FILE,
+    PROGRESS_FILE,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +100,9 @@ class Job:
         return {
             "id": self.id,
             "status": self.status,
+            "progress": _read(self.folder / PROGRESS_FILE)
+            if self.status == RUNNING
+            else None,
             "action": self.action,
             "files": [
                 {
@@ -317,6 +324,7 @@ class Jobs:
             }
         ).encode("utf-8")
         try:
+            (job.folder / PROGRESS_FILE).unlink(missing_ok=True)  # the last run's
             with (job.folder / ERROR_LOG).open("wb") as errors:
                 with self._lock:
                     if job.status != WAITING:
@@ -337,7 +345,7 @@ class Jobs:
             job.process = None
             if job.status == STOPPED:
                 return
-            outcome = None if problem else _read_outcome(job.folder)
+            outcome = None if problem else _read(job.folder / OUTCOME_FILE)
             if outcome is None:
                 job.status = FAILED
                 job.problems = [problem or "Max couldn't read this file: it crashed."]
@@ -433,15 +441,13 @@ def _receive(source: Readable, size: int, path: Path) -> None:
             left -= len(chunk)
 
 
-def _read_outcome(folder: Path) -> Optional[dict[str, Any]]:
-    """What run_job wrote, or None when it ended before it could."""
+def _read(path: Path) -> Optional[dict[str, Any]]:
+    """What run_job wrote, or None when it hasn't or couldn't."""
     try:
-        outcome: dict[str, Any] = json.loads(
-            (folder / OUTCOME_FILE).read_text(encoding="utf-8")
-        )
+        data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
-    return outcome
+    return data
 
 
 def _results(folder: Path, files: list[dict[str, Any]]) -> list[Result]:

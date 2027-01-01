@@ -2,6 +2,8 @@ import html
 from pathlib import Path
 from typing import Any
 
+from max_cli.common.work_progress import report
+
 # inspect_pdf looks for text on this many pages; none means a scan.
 TEXT_CHECK_PAGES = 3
 POINTS_PER_INCH = 72
@@ -430,6 +432,7 @@ class PDFEngine:
 
             text = pytesseract.image_to_string(img, lang=lang)
             full_text.append(f"--- Page {page_num + 1} ---\n{text}")
+            report((page_num + 1) / len(doc))
 
         doc.close()
 

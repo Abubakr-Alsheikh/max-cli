@@ -346,6 +346,7 @@ async function run(event) {
     await follow(status);
   } catch (error) {
     $("progress").textContent = "";
+    $("bar").hidden = true;
     show($("form-error"), error.message);
   }
   setRunning(false);
@@ -354,6 +355,22 @@ async function run(event) {
 function clock(ms) {
   const seconds = Math.floor(ms / 1000);
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+const percent = (progress) => Math.floor(((progress && progress.share) || 0) * 100);
+
+// Some work can't say how far it is: then only the time shows.
+function workingText(progress, ms) {
+  const parts = [];
+  if (progress && progress.runs > 1) parts.push(`File ${progress.run} of ${progress.runs}`);
+  if (percent(progress)) parts.push(`${percent(progress)}%`);
+  return `${parts.join(" · ") || "Working..."} · ${clock(ms)}`;
+}
+
+function drawBar(job) {
+  const done = job.status === "running" ? percent(job.progress) : 0;
+  $("bar").hidden = !done;
+  $("bar").value = done;
 }
 
 // Watch the job until it ends. A phone that sleeps loses the connection while
@@ -365,8 +382,9 @@ async function follow(status) {
       $("progress").textContent = status.ahead ? `Waiting: ${status.ahead} before this one` : "Waiting...";
     } else {
       started = started || Date.now();
-      $("progress").textContent = `Working... ${clock(Date.now() - started)}`;
+      $("progress").textContent = workingText(status.progress, Date.now() - started);
     }
+    drawBar(status);
     await sleep(POLL_MS);
     try {
       status = await call("GET", `/api/jobs/${status.id}`);
@@ -376,6 +394,7 @@ async function follow(status) {
       await sleep(RETRY_MS);
     }
   }
+  drawBar(status);
   $("progress").textContent = { done: "Done", stopped: "Stopped" }[status.status] || "";
   if (status.status === "done" || status.status === "failed") drawResults(status);
 }

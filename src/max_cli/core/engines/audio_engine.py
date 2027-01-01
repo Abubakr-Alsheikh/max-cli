@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from max_cli.common.events import ProgressEvent, get_emitter
+from max_cli.common.work_progress import report
 from max_cli.core.engines.ffmpeg_base import FFmpegEngine
 
 logger = logging.getLogger(__name__)
@@ -351,6 +352,7 @@ class AudioEngine(FFmpegEngine):
                         time_us = int(line.split("=", 1)[1])
                         time_sec = time_us / 1_000_000
                         if duration > 0:
+                            report(time_sec / duration)
                             pct = min((time_sec / duration) * 100, 99.9)
                             emitter.emit(
                                 ProgressEvent(

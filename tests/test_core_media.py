@@ -514,7 +514,7 @@ class TestConcatDemuxerList:
     def _captured_list(engine: MediaEngine, inputs, output) -> str:
         captured = {}
 
-        def fake_run(cmd):
+        def fake_run(cmd, **kwargs):
             list_file = Path(cmd[cmd.index("-i") + 1])
             captured["text"] = list_file.read_text(encoding="utf-8")
 

@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Callable, Optional
 
 from max_cli.common.exceptions import ProcessingError, ValidationError
 from max_cli.common.typed_path import typed_path
+from max_cli.common.work_progress import listen
 from max_cli.core.catalog import get_action
 from max_cli.core.catalog.spec import (
     LIST_SEPARATOR,
@@ -188,6 +189,10 @@ def _download_progress(task: TaskItem) -> Callable[[dict[str, Any]], None]:
     return record
 
 
+def _set_progress(task: TaskItem, share: float) -> None:
+    task.progress = round(share * 100, 1)
+
+
 def _clock(seconds: int) -> str:
     minutes, seconds = divmod(seconds, 60)
     hours, minutes = divmod(minutes, 60)
@@ -219,7 +224,8 @@ def _action_executor(task: TaskItem) -> dict[str, Any]:
     hooks = _task_hooks(task, _operation(action))
     started = time.monotonic()
     try:
-        result = run_action(action, args, **hooks)
+        with listen(lambda share: _set_progress(task, share)):
+            result = run_action(action, args, **hooks)
     except OperationCancelled:
         raise
     except Exception as e:

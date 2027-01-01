@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Optional
 
+from max_cli.common.work_progress import current_listener
 from max_cli.core.engines.ffmpeg_base import FFMPEG_ERROR_PREFIX, FFmpegEngine
 
 logger = logging.getLogger(__name__)
@@ -148,12 +149,14 @@ class VideoEngine(FFmpegEngine):
             # The first pass only measures: no sound, and nothing written.
             self._run(
                 [ffmpeg, "-y", "-i", str(input_path), *video, "-pass", "1", "-an"]
-                + ["-loglevel", "error", "-f", "null", "-"]
+                + ["-loglevel", "error", "-f", "null", "-"],
+                part=(1, 2),
             )
             self._run(
                 [ffmpeg, "-y", "-i", str(input_path), *video, "-pass", "2"]
                 + ["-c:a", "aac", "-b:a", f"{audio_kbps}k"]
-                + ["-movflags", "+faststart", "-loglevel", "error", str(output_path)]
+                + ["-movflags", "+faststart", "-loglevel", "error", str(output_path)],
+                part=(2, 2),
             )
 
     def find_silences(
@@ -217,7 +220,8 @@ class VideoEngine(FFmpegEngine):
             self._run(
                 [str(self.ffmpeg_path), "-y", "-i", str(input_path)]
                 + [self._script_option("filter_complex"), str(script), *maps]
-                + ["-loglevel", "error", str(output_path)]
+                + ["-loglevel", "error", str(output_path)],
+                seconds=sum(end - start for start, end in segments),
             )
 
     def convert_format(self, input_path: Path, output_path: Path) -> dict[str, Any]:
@@ -335,12 +339,36 @@ class VideoEngine(FFmpegEngine):
                 ]
             )
 
-        self._run(cmd)
+        self._run(cmd, seconds=self._trimmed_length(input_path, start, end, duration))
         return {
             "output_path": str(output_path),
             "output_files": [str(output_path)],
             "message": f"Trimmed: {input_path.name}",
         }
+
+    def _trimmed_length(
+        self,
+        input_path: Path,
+        start: str,
+        end: Optional[str],
+        duration: Optional[str],
+    ) -> Optional[float]:
+        """The cut's length, for the percentage only: 0 (no percentage) for
+        times in a form only FFmpeg reads."""
+        from max_cli.core.engines.download_section import parse_time
+
+        if current_listener() is None:
+            return None
+        try:
+            first = parse_time(start) or 0.0
+            last = parse_time(end)
+            kept = parse_time(duration)
+        except ValueError:
+            return 0.0
+        left = max((self._get_duration(input_path) or 0.0) - first, 0.0)
+        if last is not None:
+            kept = max(last - first, 0.0)
+        return left if kept is None else min(left, kept)
 
     def get_thumbnail(
         self, input_path: Path, output_path: Path, time: str = "00:00:01"
@@ -432,7 +460,7 @@ class VideoEngine(FFmpegEngine):
                 "error",
                 str(output_path),
             ]
-            self._run(cmd)
+            self._run(cmd, joins=input_paths)
         finally:
             if list_file.exists():
                 list_file.unlink()
@@ -556,7 +584,7 @@ class VideoEngine(FFmpegEngine):
         with tempfile.TemporaryDirectory(prefix="max-stabilize-") as name:
             folder = Path(name)
             detect = f"vidstabdetect=shakiness=5:accuracy=15:result={MOTION_FILE}"
-            self._run([*read, "-vf", detect, "-f", "null", "-"], folder)
+            self._run([*read, "-vf", detect, "-f", "null", "-"], folder, part=(1, 2))
             transform = (
                 f"vidstabtransform=input={MOTION_FILE}:smoothing=10:optalgo=gauss"
                 ":maxshift=50:maxangle=0.1:crop=black:zoom=0:interpol=linear"
@@ -565,6 +593,7 @@ class VideoEngine(FFmpegEngine):
                 [*read, "-vf", transform, "-c:a", "copy", "-loglevel", "error"]
                 + [str(output_path.absolute())],
                 folder,
+                part=(2, 2),
             )
 
     def screen_record(

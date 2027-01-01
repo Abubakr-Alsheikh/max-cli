@@ -16,10 +16,12 @@ import threading
 import time
 import zipfile
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Any, Optional
 
 from max_cli.common.atomic import atomic_write_json
+from max_cli.common.work_progress import listen
 from max_cli.core.catalog import get_action
 from max_cli.core.catalog.activity import record
 from max_cli.core.catalog.runner import coerce_args, run_action
@@ -31,6 +33,7 @@ from max_cli.interface.web.process_tree import end_tree
 logger = logging.getLogger(__name__)
 
 OUTCOME_FILE = "outcome.json"
+PROGRESS_FILE = "progress.json"
 FILE_CONTENTS = ("fields", "tags", "stream")  # details the page shows
 FORM_VALUES = "field"  # pdf form-fill
 ALL_RESULTS_FILE = "max-results.zip"
@@ -79,6 +82,16 @@ def _run_one(action: Action, raw_args: dict[str, Any]) -> tuple[ActionResult, st
     return result, "" if result.ok else result.message
 
 
+def _tell_progress(folder: Path, number: int, count: int, share: float) -> None:
+    """Which run this is and how far it is, for the page."""
+    try:
+        atomic_write_json(
+            folder / PROGRESS_FILE, {"run": number, "runs": count, "share": share}
+        )
+    except OSError as e:  # Windows: the server is reading the last one
+        logger.debug("Skipped a progress report: %s", e)
+
+
 def _zip_folder(folder: Path) -> Path:
     """A folder of results (pdf rip) as one file to download."""
     archive = folder.with_name(f"{folder.name}.zip")
@@ -118,8 +131,11 @@ def run(folder: Path, action_id: str, runs: list[dict[str, Any]]) -> dict[str, A
     messages: list[str] = []
     fields: dict[str, str] = {}
     notes: list[str] = []
-    for raw_args in runs:
-        result, error = _run_one(action, raw_args)
+    for number, raw_args in enumerate(runs, 1):
+        tell = partial(_tell_progress, folder, number, len(runs))
+        tell(0.0)
+        with listen(tell):
+            result, error = _run_one(action, raw_args)
         target = raw_args.get("target")
         source = Path(target) if isinstance(target, str) else None
         name = source.name if source else ""
