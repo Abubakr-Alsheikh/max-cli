@@ -1,6 +1,6 @@
 # Plan: Undo / Transaction Log
 
-**Status:** In Progress
+**Status:** Completed
 **Priority:** P2
 **Updated:** 2026-10-04
 **Related:** User Experience & Laziness (Feature 2B)
@@ -1372,7 +1372,7 @@ All changes are **backward compatible**:
 
 ## Remaining
 
-- Fix the 11 mypy errors in `common/transaction_log.py` (still 11 on 2026-10-04; type-only, since every recorded rename, move and delete has an `original_path`). All come from `Optional[Path]` values used without a `None` check in `undo()`. They count toward `mypy-baseline.txt`, so run `python scripts/mypy_baseline.py --update` after the fix.
+- Done 2027-01-02: fix the 11 mypy errors in `common/transaction_log.py` (still 11 on 2026-10-04; type-only, since every recorded rename, move and delete has an `original_path`). All come from `Optional[Path]` values used without a `None` check in `undo()`. They count toward `mypy-baseline.txt`, so run `python scripts/mypy_baseline.py --update` after the fix.
 
 ## Decisions
 
