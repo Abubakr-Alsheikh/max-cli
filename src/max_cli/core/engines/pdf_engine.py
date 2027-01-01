@@ -81,7 +81,7 @@ class PDFEngine:
 
         # One page at a time: a long PDF's pages don't fit in memory together.
         with doc, pymupdf.open() as compressed:
-            for page in doc:
+            for page in doc.pages():
                 pix = page.get_pixmap(dpi=dpi, alpha=False)
                 picture = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
                 jpeg = io.BytesIO()
@@ -319,7 +319,7 @@ class PDFEngine:
 
         longest_word = max((len(word) for word in text.split()), default=1)
         with pymupdf.open(input_path) as doc:
-            for page in doc:
+            for page in doc.pages():
                 width = page.rect.width * STAMP_WIDTH
                 font_size = min(STAMP_FONT_SIZE, width / longest_word)
                 content = (
@@ -460,7 +460,7 @@ class PDFEngine:
         doc = pymupdf.open(input_path)
         form_data: dict[str, str] = {}
 
-        for page in doc:
+        for page in doc.pages():
             widgets = page.widgets()
             for widget in widgets:
                 if widget.field_name and widget.field_value:
@@ -487,7 +487,7 @@ class PDFEngine:
 
         with pymupdf.open(input_path) as doc:
             missing = set(field_values)
-            for page in doc:
+            for page in doc.pages():
                 for widget in page.widgets():
                     if widget.field_name in field_values:
                         widget.field_value = field_values[widget.field_name]
