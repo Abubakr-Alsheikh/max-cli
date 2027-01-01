@@ -33,6 +33,9 @@ MAX_CONNECTIONS = 64
 # One device can't take every place. A browser opens about six.
 MAX_PER_CLIENT = 16
 SOCKET_TIMEOUT_SECONDS = 60
+# How long a connection may take to show it's let in. The socket's own timeout
+# starts again with each byte, so a slow drip would hold its place for good.
+ENTRY_SECONDS = 60
 MAX_JSON_BYTES = 256 * 1024
 # A refused request's body is read up to this size before the answer. For a
 # longer one the answer goes first; the rest is thrown away for LINGER_SECONDS,
@@ -106,6 +109,7 @@ class WebServer(ThreadingHTTPServer):
         self.on_pair: Callable[[str], None] = lambda client: None
         self._connections: dict[Any, str] = {}  # each open socket's client
         self._connections_lock = threading.Lock()
+        self._entry_ends: dict[Any, float] = {}  # sockets not let in yet
         self._next_clean = time.monotonic() + CLEAN_EVERY_SECONDS
         super().__init__((address, port), Handler)
         hosts = (address,) if self.on_network else LOOPBACK_NAMES
@@ -142,6 +146,7 @@ class WebServer(ThreadingHTTPServer):
             )
             if not full:
                 self._connections[request] = client
+                self._entry_ends[request] = time.monotonic() + ENTRY_SECONDS
         if full:
             self.shutdown_request(request)
             return
@@ -153,8 +158,27 @@ class WebServer(ThreadingHTTPServer):
         finally:
             with self._connections_lock:
                 self._connections.pop(request, None)
+                self._entry_ends.pop(request, None)
+
+    def expect_entry(self, connection: Any) -> None:
+        with self._connections_lock:
+            self._entry_ends[connection] = time.monotonic() + ENTRY_SECONDS
+
+    def let_in(self, connection: Any) -> None:
+        with self._connections_lock:
+            self._entry_ends.pop(connection, None)
+
+    def _end_slow_entries(self) -> None:
+        now = time.monotonic()
+        with self._connections_lock:
+            slow = [link for link, ends in self._entry_ends.items() if ends < now]
+            for connection in slow:
+                del self._entry_ends[connection]
+        for connection in slow:
+            _cut(connection)
 
     def service_actions(self) -> None:
+        self._end_slow_entries()
         if time.monotonic() < self._next_clean:
             return
         self._next_clean = time.monotonic() + CLEAN_EVERY_SECONDS
@@ -168,14 +192,18 @@ class WebServer(ThreadingHTTPServer):
         with self._connections_lock:
             connections = list(self._connections)
         for connection in connections:
-            try:
-                connection.shutdown(socket.SHUT_RDWR)
-                # Windows wakes a thread waiting on the socket only when the
-                # socket itself is closed.
-                socket.close(connection.detach())
-            except OSError:
-                logger.debug("A connection had ended already")
+            _cut(connection)
         self.jobs.close()
+
+
+def _cut(connection: Any) -> None:
+    try:
+        connection.shutdown(socket.SHUT_RDWR)
+        # Windows wakes a thread waiting on the socket only when the socket
+        # itself is closed.
+        socket.close(connection.detach())
+    except OSError:
+        logger.debug("A connection had ended already")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -210,6 +238,8 @@ class Handler(BaseHTTPRequestHandler):
             self._body_left = self._body_length()
             path = self._path()
             self._guard(path)
+            if path != "/api/pair":  # anyone may send that one's body
+                self.server.let_in(self.connection)
             if self.command == "GET" and path in STATIC_FILES:
                 self._send_static(path)
                 return
@@ -227,6 +257,8 @@ class Handler(BaseHTTPRequestHandler):
             # %r: a path may hold codes that a terminal obeys.
             logger.exception("%r %r failed", self.command, self.path)
             self._fail(500, "Something went wrong in Max. The terminal says more.")
+        finally:
+            self.server.expect_entry(self.connection)  # the next request
 
     def _path(self) -> str:
         try:

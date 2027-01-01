@@ -16,6 +16,7 @@ import pytest
 from PIL import Image
 
 from max_cli.interface.web import jobs as web_jobs
+from max_cli.interface.web import server as web_server
 from max_cli.interface.web import workspace
 from max_cli.interface.web.security import AccessDenied
 from max_cli.interface.web.server import DRAIN_BYTES, STATIC_FILES, WebServer
@@ -170,12 +171,12 @@ def test_compress_a_photo(browser, tmp_path):
 
 
 def test_merge_keeps_the_order(browser, tmp_path):
-    import fitz
+    import pymupdf
 
     job = browser.new_job()
     numbers = []
     for word in ("first", "second"):
-        document = fitz.open()
+        document = pymupdf.open()
         document.new_page().insert_text((50, 50), word)
         _, file = browser.upload(job, "same name.pdf", document.tobytes())
         numbers.append(file["number"])
@@ -184,7 +185,7 @@ def test_merge_keeps_the_order(browser, tmp_path):
 
     assert reply["status"] == "done", reply
     _, content = browser.result(job, 0)
-    merged = fitz.open(stream=content, filetype="pdf")
+    merged = pymupdf.open(stream=content, filetype="pdf")
     assert [page.get_text().strip() for page in merged] == ["second", "first"]
 
 
@@ -691,13 +692,13 @@ def test_forms_from_several_files_stay_apart(browser, tmp_path):
 
 
 def _form(path: Path, value: str) -> Path:
-    import fitz
+    import pymupdf
 
-    with fitz.open() as doc:
-        widget = fitz.Widget()
+    with pymupdf.open() as doc:
+        widget = pymupdf.Widget()
         widget.field_name, widget.field_value = "name", value
-        widget.field_type = fitz.PDF_WIDGET_TYPE_TEXT
-        widget.rect = fitz.Rect(50, 50, 250, 80)
+        widget.field_type = pymupdf.PDF_WIDGET_TYPE_TEXT
+        widget.rect = pymupdf.Rect(50, 50, 250, 80)
         doc.new_page().add_widget(widget)
         doc.save(path)
     return path
@@ -838,3 +839,34 @@ def test_a_running_job_says_how_far_it_is(tmp_path):
 
     job.status = web_jobs.DONE
     assert job.to_dict()["progress"] is None
+
+
+@pytest.mark.parametrize("target", ["GET /", "POST /api/pair"])
+def test_a_slow_drip_loses_its_place(server, monkeypatch, target):
+    """Each byte starts the socket's own timeout again."""
+    monkeypatch.setattr(web_server, "ENTRY_SECONDS", 1)
+    host = f"127.0.0.1:{server.server_port}"
+    head = f"{target} HTTP/1.1\r\nHost: {host}\r\n"
+    if "pair" in target:
+        head += (
+            f"Origin: http://{host}\r\nX-Max-Request: 1\r\nContent-Length: 500\r\n\r\n"
+        )
+    started = time.monotonic()
+    with socket.create_connection(("127.0.0.1", server.server_port)) as connection:
+        connection.sendall(head.encode())
+        with pytest.raises(OSError):
+            while time.monotonic() - started < 10:
+                connection.sendall(b"x")
+                time.sleep(0.05)
+    _until(lambda: not server._connections)
+
+
+def test_a_slow_upload_from_a_paired_browser_goes_on(
+    server, browser, dummy_image, monkeypatch
+):
+    monkeypatch.setattr(web_server, "ENTRY_SECONDS", 0.5)
+    job, content = browser.new_job(), dummy_image.read_bytes()
+    with _begin_upload(browser, job, content, 100) as connection:
+        time.sleep(1.5)
+        connection.sendall(content[100:])
+        assert connection.recv(100).startswith(b"HTTP/1.1 201")
