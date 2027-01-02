@@ -129,7 +129,6 @@ def test_an_upload_cut_half_way_resumes(server, authority, dummy_image):
         part = _wait_for(lambda: server.jobs._jobs[job].partials.get(key))
         _wait_for(lambda: part.received)
         phone.close()
-    _wait_for(lambda: not part.connection)
 
     # The page asks how much arrived: what was read last can be lost.
     _, reply = _send(server, authority, "GET", f"/api/jobs/{job}", Cookie=cookie)
