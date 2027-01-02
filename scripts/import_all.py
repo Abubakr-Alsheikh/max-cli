@@ -1,5 +1,5 @@
-"""Import every max_cli module, so an old Python meets every annotation and
-piece of syntax it can't handle at import time.
+"""Import every max_cli module and build every command, so an old Python meets
+each annotation, piece of syntax and Click option it can't handle.
 
     .ci-venvs/py3.9/Scripts/python scripts/import_all.py
 
@@ -32,7 +32,17 @@ def main() -> int:
     names = module_names()
     for name in names:
         importlib.import_module(name)
-    print(f"Imported {len(names)} modules on Python {sys.version.split()[0]}.")
+    # Typer makes the Click command on first use, so an import alone misses an
+    # argument the older Click refuses.
+    lazy = importlib.import_module("max_cli.core.cli.lazy_group")
+    groups = importlib.import_module("max_cli.core.cli.registry")._GROUPS
+    for group, spec in groups.items():
+        lazy.lazy_group(group, spec)
+        lazy.load_group(group)
+    print(
+        f"Imported {len(names)} modules and built {len(groups)} groups"
+        f" on Python {sys.version.split()[0]}."
+    )
     return 0
 
 

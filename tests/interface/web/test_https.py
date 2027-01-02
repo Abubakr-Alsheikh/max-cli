@@ -14,6 +14,7 @@ from typer.testing import CliRunner
 from max_cli.common.exceptions import ValidationError
 from max_cli.interface import cli_serve
 from max_cli.interface.web import tls
+from max_cli.interface.web.jobs import CHUNK_BYTES
 from max_cli.interface.web.server import WebServer
 
 NAME = "laptop.example.test"
@@ -110,10 +111,10 @@ def test_plain_http_gets_no_page(server):
 
 def test_an_upload_cut_half_way_resumes(server, authority, dummy_image):
     cookie = _pair(server, authority)
-    _, job = _send(server, authority, "POST", "/api/jobs", "{}", Cookie=cookie)
-    content, key = dummy_image.read_bytes(), "k" * 20
-    path = f"/api/jobs/{json.loads(job)['id']}/files?name=a.jpg&key={key}"
-    half = len(content) // 2
+    _, reply = _send(server, authority, "POST", "/api/jobs", "{}", Cookie=cookie)
+    job, key = json.loads(reply)["id"], "k" * 20
+    content = dummy_image.read_bytes() + bytes(CHUNK_BYTES * 3)
+    path = f"/api/jobs/{job}/files?name=a.jpg&key={key}"
     trusting = ssl.create_default_context()
     authority.configure_trust(trusting)
     host = f"{NAME}:{server.server_port}"
@@ -123,26 +124,38 @@ def test_an_upload_cut_half_way_resumes(server, authority, dummy_image):
             f"PUT {path} HTTP/1.1\r\nHost: {host}\r\nOrigin: https://{host}\r\n"
             f"X-Max-Request: 1\r\nCookie: {cookie}\r\n"
             f"Content-Length: {len(content)}\r\n\r\n".encode()
-            + content[:half]
+            + content[: len(content) // 2]
         )
-        partials = next(iter(server.jobs._jobs.values())).partials
-        ends = time.monotonic() + 10
-        while time.monotonic() < ends:
-            if partials and next(iter(partials.values())).received == half:
-                break
-            time.sleep(0.02)
+        part = _wait_for(lambda: server.jobs._jobs[job].partials.get(key))
+        _wait_for(lambda: part.received)
         phone.close()
+    _wait_for(lambda: not part.connection)
 
+    # The page asks how much arrived: what was read last can be lost.
+    _, reply = _send(server, authority, "GET", f"/api/jobs/{job}", Cookie=cookie)
+    arrived = json.loads(reply)["arrived"][key]
     response, _ = _send(
         server,
         authority,
         "PUT",
-        f"{path}&from={half}&size={len(content)}",
-        content[half:],
+        f"{path}&from={arrived}",
+        content[arrived:],
         Cookie=cookie,
     )
 
     assert response.status == 201
+    (upload,) = server.jobs._jobs[job].uploads.values()
+    assert upload.path.read_bytes() == content
+
+
+def _wait_for(ready):
+    ends = time.monotonic() + 10
+    while time.monotonic() < ends:
+        found = ready()
+        if found:
+            return found
+        time.sleep(0.02)
+    raise AssertionError("it never happened")
 
 
 def test_files_that_are_no_pair_are_refused(files, authority, tmp_path):

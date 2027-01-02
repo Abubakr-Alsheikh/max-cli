@@ -1,4 +1,5 @@
 
+import pytest
 from PIL import Image
 from typer.testing import CliRunner
 
@@ -96,3 +97,20 @@ class TestCLIImagesUsesTheOperation:
 
         assert result.exit_code == 1
         assert "Unknown format" in result.output
+
+    @pytest.mark.parametrize(
+        "command",
+        [["compress"], ["resize", "-s", "50"], ["convert", "--to", "webp"], ["strip"]],
+    )
+    def test_without_a_target_it_takes_the_current_folder(
+        self, tmp_path, monkeypatch, command
+    ):
+        folder = tmp_path / "photos"
+        folder.mkdir()
+        Image.new("RGB", (20, 20), "red").save(folder / "a.png")
+        monkeypatch.chdir(folder)
+
+        result = runner.invoke(images_app, command)
+
+        assert result.exit_code == 0, result.output
+        assert len(list((tmp_path / "photos_optimized").iterdir())) == 1
