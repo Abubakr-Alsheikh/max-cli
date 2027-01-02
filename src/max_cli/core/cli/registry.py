@@ -47,6 +47,7 @@ _GROUPS = {
     "queue": LazyGroupSpec(
         "max_cli.interface.cli_queue", "Manage background task queue."
     ),
+    "history": LazyGroupSpec("max_cli.interface.cli_history", "Show what Max did."),
     "dashboard": LazyGroupSpec(
         "max_cli.interface.tui.dashboard", "Launch the interactive TUI dashboard."
     ),

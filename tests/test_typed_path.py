@@ -33,7 +33,7 @@ def test_home_expands_inside_quotes():
 def test_a_form_takes_quoted_paths(tmp_path):
     action = get_action("images.compress")
     args = coerce_args(action, {"target": f'"{tmp_path}"'})
-    assert args["target"] == tmp_path
+    assert args["target"] == [tmp_path]
 
 
 def test_a_list_takes_quoted_paths(tmp_path):

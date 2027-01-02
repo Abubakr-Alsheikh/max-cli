@@ -42,6 +42,19 @@ CATEGORY_ALIASES = {"grab": "download"}
 # (tests/test_activity_record.py checks). `pdf lock` once logged its password.
 SECRET_ARGUMENTS = frozenset({"password"})
 SECRET_MASK = "(hidden)"
+MS_PER_SECOND = 1000
+# (label, category): the kinds of entries, in the order the filters list them.
+KINDS = (
+    ("Downloads", "download"),
+    ("Video", "video"),
+    ("Audio", "audio"),
+    ("Images", "images"),
+    ("PDF", "pdf"),
+    ("Files", "files"),
+    ("AI", "ai"),
+    ("Extras", "tools"),
+)
+KIND_LABELS = {category: label for label, category in KINDS}
 
 
 def _without_secrets(details: dict[str, Any]) -> dict[str, Any]:
@@ -53,6 +66,13 @@ def _without_secrets(details: dict[str, Any]) -> dict[str, Any]:
         for name, value in args.items()
     }
     return {**details, "args": masked}
+
+
+def shown_value(value: Any) -> str:
+    """An argument as text; a list as "a.pdf; b.pdf", as a form takes it."""
+    if isinstance(value, (list, tuple)):
+        return "; ".join(str(item) for item in value)
+    return str(value)
 
 
 class ActivityEntry:
@@ -74,6 +94,35 @@ class ActivityEntry:
         # ones an older Max wrote.
         self.details = _without_secrets(details or {})
         self.duration_ms = duration_ms
+
+    @property
+    def summary(self) -> str:
+        """One line about what it did: its message, error or input."""
+        for key in ("message", "error"):
+            if self.details.get(key):
+                return str(self.details[key])
+        args = self.details.get("args") or {}
+        for key in ("target", "url", "targets", "inputs", "folder", "path"):
+            if args.get(key):
+                return shown_value(args[key])
+        return str(self.details.get("prompt") or self.details.get("url") or "")
+
+    @property
+    def took(self) -> str:
+        """ "3.2s" or "5m"; empty when it isn't known."""
+        if self.duration_ms <= 0:
+            return ""
+        seconds = self.duration_ms / MS_PER_SECOND
+        return f"{seconds:.1f}s" if seconds < 60 else f"{seconds / 60:.0f}m"
+
+    def mentions(self, text: str) -> bool:
+        """Whether its name, message or any detail holds `text`, in any case."""
+        needle = text.strip().casefold()
+        return (
+            needle in self.action.casefold()
+            or needle in self.summary.casefold()
+            or needle in str(self.details).casefold()
+        )
 
     def to_dict(self) -> dict[str, Any]:
         return {

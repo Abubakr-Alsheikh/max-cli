@@ -127,6 +127,7 @@ max ai chat
 | `max queue` | Watch and control background jobs | `max queue status` | [Queue](docs/commands/queue.md) |
 | `max tools` | QR code for a link, clipboard helpers | `max tools share http://192.168.1.20:8000` | [Tools](docs/commands/tools.md) |
 | `max config` | AI keys, defaults, FFmpeg | `max config setup` | [Config](docs/commands/config.md) |
+| `max history` | What Max did, from any terminal, the dashboard or the AI | `max history --failed` | [History](docs/commands/history.md) |
 | `max serve` | The video, audio, image and PDF tools as a page in your browser, or on your phone | `max serve --lan` | [Serve](docs/commands/serve.md) |
 | `max skill` | Teach Claude Code, Codex and other AI agents to use Max | `max skill install` | [Skill](docs/commands/skill.md) |
 | `max dashboard` | The terminal dashboard (a bare `max` opens it too) | `max` | [Dashboard](docs/commands/dashboard.md) |
@@ -148,7 +149,7 @@ max pdf ocr scans/ --redo                     # redo files that already have a r
 - Two files whose results would share a name (`clip.mov` and `clip.mp4` both make `clip_compressed.mp4`) don't both run: Max runs the first and names the others.
 - If one file fails, the others still run, and the command exits with code 1.
 
-These commands take batches: every `max video` command except `concat`, `record`, `stream` and `preview`; `max audio compress`, `denoise`, `transcribe` and `clear`; `max pdf split`, `lock`, `rip`, `ocr`, `form-flatten` and `optimize`; `max files backup`. `max images` commands took folders already. `max files shred` and `max pdf stamp` take one file on purpose.
+These commands take batches: every `max video` command except `concat`, `record`, `stream` and `preview`; `max audio compress`, `denoise`, `transcribe` and `clear`; `max pdf split`, `lock`, `rip`, `ocr`, `form-flatten` and `optimize`; `max files backup`. `max images` commands do too; a folder's results go to `<folder>_optimized`. `max files shred` and `max pdf stamp` take one file on purpose.
 
 ## Background jobs
 
@@ -320,6 +321,7 @@ max pdf compare old.pdf new.pdf
 ```bash
 max images compress ./photos                 # results go to photos_optimized/
 max images compress photo.jpg -q 70
+max images compress a.jpg b.png "scans/*.png"
 max images compress ./photos -m 1080         # longest side 1080px
 max images resize logo.png -w 800
 max images resize photo.png -s 50            # half size

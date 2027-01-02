@@ -329,7 +329,7 @@ MAX_RECENT = 15
 def recent_activity(limit: int = 10) -> str:
     """What Max did lately (from the CLI, the dashboard or the agent) and the
     file changes it can still undo, newest first."""
-    from max_cli.common.activity_log import ActivityLog
+    from max_cli.common.activity_log import ActivityLog, shown_value
     from max_cli.common.transaction_log import TransactionLog
 
     limit = max(1, min(int(limit or 10), MAX_RECENT))
@@ -344,7 +344,7 @@ def recent_activity(limit: int = 10) -> str:
                 "status": entry.status,
                 "message": str(details.get("message") or details.get("error") or ""),
                 "prompt": str(details.get("prompt") or ""),
-                "target": str(
+                "target": shown_value(
                     args.get("target") or args.get("folder") or args.get("path") or ""
                 ),
                 "output_files": details.get("output_files") or [],

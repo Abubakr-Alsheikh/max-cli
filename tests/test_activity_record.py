@@ -34,7 +34,11 @@ def test_a_run_is_logged_with_its_arguments_and_result(monkeypatch):
 
     entry = _only_entry()
     assert (entry.category, entry.action, entry.status) == ("pdf", "merge", "success")
-    assert entry.details["args"] == {"inputs": "a.pdf, b.pdf"}  # no engine
+    # Full paths, for Run again from another folder; no engine.
+    here = Path.cwd()
+    assert entry.details["args"] == {
+        "inputs": [str(here / "a.pdf"), str(here / "b.pdf")]
+    }
     assert entry.details["via"] == "cli"
 
 
@@ -181,3 +185,20 @@ def test_every_secret_param_is_hidden_in_the_log():
         if param.kind == ParamKind.SECRET
     }
     assert secrets <= SECRET_ARGUMENTS
+
+
+def test_an_option_turned_off_is_kept_when_it_is_usually_on(monkeypatch):
+    """Run again fills the form from the log: without it, `--keep` was lost."""
+    from max_cli.core.operations import images
+
+    def compress(target, strip=True, quantize=False, *, engine=None):
+        return ActionResult(True, "ok")
+
+    compress.__module__, compress.__name__ = images.__name__, "compress"
+
+    run_recorded(compress, target=[Path("a.png")], strip=False, quantize=False)
+
+    assert _only_entry().details["args"] == {
+        "target": [str(Path.cwd() / "a.png")],
+        "strip": False,
+    }

@@ -16,7 +16,7 @@ from max_cli.core.catalog.runner import coerce_args
 from max_cli.core.catalog.spec import PATH_KINDS, Action, Param, ParamKind, Surface
 
 # Options about this computer, not about the result.
-HIDDEN_PARAMS = frozenset({"workers"})
+HIDDEN_PARAMS = frozenset({"workers", "recursive"})
 
 # Labels for option names that don't read as words.
 LABELS = {"max_dim": "Longest side", "dpi": "DPI", "to": "New format"}
@@ -34,7 +34,7 @@ def file_mode(action: Action) -> str:
     params = file_params(action)
     if len(params) > 1:
         return SET
-    return LIST if params[0].multiple else EACH
+    return LIST if params[0].multiple and not params[0].separate else EACH
 
 
 def _fields(action: Action) -> list[Param]:
@@ -109,7 +109,13 @@ def runs_for(
     if mode == SET and len(files) != len(params):
         raise ValidationError(f"This action needs exactly {len(params)} files.")
     if mode == EACH:
-        runs = [{**options, params[0].name: str(path)} for path in files]
+        runs = [
+            {
+                **options,
+                params[0].name: [str(path)] if params[0].multiple else str(path),
+            }
+            for path in files
+        ]
     elif mode == LIST:
         runs = [{**options, params[0].name: [str(path) for path in files]}]
     else:

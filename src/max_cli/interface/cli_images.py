@@ -15,6 +15,7 @@ from max_cli.common.logger import console, log_error, log_success
 from max_cli.config import settings
 from max_cli.core.operations import images as images_ops
 from max_cli.core.presets import STRIP_IMAGE_METADATA
+from max_cli.interface.batch_cli import RECURSIVE_OPTION
 
 if TYPE_CHECKING:
     from max_cli.core.operations.result import ActionResult
@@ -22,6 +23,11 @@ if TYPE_CHECKING:
 app = typer.Typer()
 
 SUMMARY_ROWS = 15
+# No default here: Click before 8.2 (Python 3.9) refuses one for several values.
+TARGET_ARGUMENT = typer.Argument(
+    None,
+    help="Images, folders or patterns such as *.png. Default: the current folder.",
+)
 
 
 def _get_engine():
@@ -88,7 +94,7 @@ def _print_result(result: "ActionResult", label: str) -> None:
 @app.command("compress")
 @app.command("c", hidden=True)
 def compress_images(
-    target: Path = typer.Argument(Path("."), help="File or folder."),
+    target: Optional[list[Path]] = TARGET_ARGUMENT,
     quality: int = typer.Option(
         settings.DEFAULT_QUALITY, "-q", help="Quality (1-100)."
     ),
@@ -110,6 +116,7 @@ def compress_images(
         help="Make each image fit this size, e.g. 2MB or 500KB. PNGs become JPEG,"
         " or WebP when transparent.",
     ),
+    recursive: bool = RECURSIVE_OPTION,
 ):
     """
     All-in-one optimizer. Compress, resize, and convert formats in one go.
@@ -117,7 +124,7 @@ def compress_images(
     _run(
         images_ops.compress,
         "Optimizing",
-        target=target,
+        target=target or images_ops.HERE,
         quality=quality,
         scale=scale,
         max_dim=max_dim,
@@ -126,54 +133,72 @@ def compress_images(
         strip=strip,
         workers=workers,
         size=size,
+        recursive=recursive,
     )
 
 
 @app.command("resize")
 @app.command("r", hidden=True)
 def resize_images(
-    target: Path = typer.Argument(Path("."), help="File or folder."),
+    target: Optional[list[Path]] = TARGET_ARGUMENT,
     width: Optional[int] = typer.Option(None, "-w", help="Width in px."),
     height: Optional[int] = typer.Option(None, "-h", help="Height in px."),
     scale: Optional[int] = typer.Option(None, "-s", help="Scale %."),
     workers: int = typer.Option(
         settings.MAX_WORKERS, "-j", help="Number of parallel workers."
     ),
+    recursive: bool = RECURSIVE_OPTION,
 ):
     """Specialized command for adjusting image dimensions."""
     _run(
         images_ops.resize,
         "Resizing",
-        target=target,
+        target=target or images_ops.HERE,
         width=width,
         height=height,
         scale=scale,
         workers=workers,
+        recursive=recursive,
     )
 
 
 @app.command("convert")
 @app.command("cv", hidden=True)
 def convert_images(
-    target: Path = typer.Argument(Path("."), help="File or folder."),
+    target: Optional[list[Path]] = TARGET_ARGUMENT,
     to: str = typer.Option(
         ..., help="Target format: webp, jpg, png, avif, gif, bmp, tiff or ico."
     ),
     workers: int = typer.Option(
         settings.MAX_WORKERS, "-j", help="Number of parallel workers."
     ),
+    recursive: bool = RECURSIVE_OPTION,
 ):
     """Convert images to another format. Reads SVG and most image types."""
-    _run(images_ops.convert, "Converting", target=target, to=to, workers=workers)
+    _run(
+        images_ops.convert,
+        "Converting",
+        target=target or images_ops.HERE,
+        to=to,
+        workers=workers,
+        recursive=recursive,
+    )
 
 
 @app.command("strip")
 @app.command("s", hidden=True)
 def strip_metadata(
-    target: Path = typer.Argument(Path("."), help="File or folder."),
+    target: Optional[list[Path]] = TARGET_ARGUMENT,
     workers: int = typer.Option(
         settings.MAX_WORKERS, "-j", help="Number of parallel workers."
     ),
+    recursive: bool = RECURSIVE_OPTION,
 ):
     """Remove GPS and EXIF data from images for privacy."""
-    _run(images_ops.strip, "Stripping", target=target, workers=workers)
+    _run(
+        images_ops.strip,
+        "Stripping",
+        target=target or images_ops.HERE,
+        workers=workers,
+        recursive=recursive,
+    )

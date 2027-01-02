@@ -9,6 +9,7 @@ import json
 import logging
 import re
 import socket
+import ssl
 import sys
 import threading
 import time
@@ -22,6 +23,7 @@ from max_cli.common.exceptions import MaxError, ResourceNotFoundError, Validatio
 from max_cli.interface.web import forms, workspace
 from max_cli.interface.web.jobs import CHUNK_BYTES, MAX_FILES, Job, Jobs
 from max_cli.interface.web.security import SECURITY_HEADERS, Access, AccessDenied
+from max_cli.interface.web.tls import BROWSER_LEFT
 
 logger = logging.getLogger(__name__)
 
@@ -102,7 +104,18 @@ class WebServer(ThreadingHTTPServer):
     # On Windows, reuse lets another program take over a port in use.
     allow_reuse_address = sys.platform != "win32"
 
-    def __init__(self, port: int, max_upload: int, address: str = LOOPBACK) -> None:
+    def __init__(
+        self,
+        port: int,
+        max_upload: int,
+        address: str = LOOPBACK,
+        tls: Optional[ssl.SSLContext] = None,
+        name: str = "",
+    ) -> None:
+        """`tls` turns on HTTPS, and `name` is the name in its certificate."""
+        self._tls = tls
+        self.scheme = "https" if tls else "http"
+        self.shown_host = name or address
         self.max_upload = max_upload
         self.address = address
         # Called with the address of each browser that gets in.
@@ -112,8 +125,10 @@ class WebServer(ThreadingHTTPServer):
         self._entry_ends: dict[Any, float] = {}  # sockets not let in yet
         self._next_clean = time.monotonic() + CLEAN_EVERY_SECONDS
         super().__init__((address, port), Handler)
-        hosts = (address,) if self.on_network else LOOPBACK_NAMES
-        self.access = Access(self.server_port, hosts)
+        hosts: tuple[str, ...] = (address,) if self.on_network else LOOPBACK_NAMES
+        if name:
+            hosts += (name,)
+        self.access = Access(self.server_port, hosts, self.scheme)
         self.jobs = Jobs()
 
     @property
@@ -132,9 +147,18 @@ class WebServer(ThreadingHTTPServer):
 
     def link(self) -> str:
         """A link that lets one browser in. The one before stops working."""
-        return (
-            f"http://{self.address}:{self.server_port}/#code={self.access.new_code()}"
-        )
+        host = f"{self.shown_host}:{self.server_port}"
+        return f"{self.scheme}://{host}/#code={self.access.new_code()}"
+
+    def get_request(self) -> tuple[Any, Any]:
+        connection, client_address = super().get_request()
+        if self._tls is not None:
+            # The handshake waits for the browser, so it's left to the
+            # connection's own thread (Handler.setup).
+            connection = self._tls.wrap_socket(
+                connection, server_side=True, do_handshake_on_connect=False
+            )
+        return connection, client_address
 
     def process_request(self, request: Any, client_address: Any) -> None:
         client = client_address[0]
@@ -213,6 +237,11 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     timeout = SOCKET_TIMEOUT_SECONDS
 
+    def setup(self) -> None:
+        super().setup()
+        if isinstance(self.connection, ssl.SSLSocket):
+            self.connection.do_handshake()
+
     def do_GET(self) -> None:
         self._answer()
 
@@ -253,7 +282,7 @@ class Handler(BaseHTTPRequestHandler):
             self._fail(404, str(e))
         except MaxError as e:
             self._fail(400, str(e))
-        except (ConnectionError, socket.timeout):  # the browser went away
+        except BROWSER_LEFT:
             self.close_connection = True
         except Exception:  # the edge of the server: the browser gets no details
             # %r: a path may hold codes that a terminal obeys.
@@ -527,13 +556,17 @@ def _route(method: str, path: str) -> tuple[str, dict[str, Any]]:
 
 
 def open_server(
-    port: Optional[int], max_upload: int, address: str = LOOPBACK
+    port: Optional[int],
+    max_upload: int,
+    address: str = LOOPBACK,
+    tls: Optional[ssl.SSLContext] = None,
+    name: str = "",
 ) -> WebServer:
     """A server on `port`. With None: the usual port, or any free one when
     another program has it. Raises OSError for a chosen port in use."""
     if port is not None:
-        return WebServer(port, max_upload, address)
+        return WebServer(port, max_upload, address, tls, name)
     try:
-        return WebServer(DEFAULT_PORT, max_upload, address)
+        return WebServer(DEFAULT_PORT, max_upload, address, tls, name)
     except OSError:
-        return WebServer(0, max_upload, address)
+        return WebServer(0, max_upload, address, tls, name)

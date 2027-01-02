@@ -244,3 +244,65 @@ class TestAnimations:
 
         assert not result.ok
         assert "in 3 frames is too large" in result.details["failed"][0]["error"]
+
+
+class TestSeveralTargets:
+    def test_files_folders_and_patterns_in_one_run(self, photos, tmp_path):
+        cat = _image(tmp_path / "cat.jpg")
+        _image(tmp_path / "dog.png", fmt="PNG")
+
+        result = images.compress([cat, tmp_path / "*.png", photos], workers=1)
+
+        made = photos.parent / "photos_optimized"
+        assert set(result.output_files) == {
+            tmp_path / "cat_opt.jpg",
+            tmp_path / "dog_opt.png",
+            made / "a.jpg",
+            made / "b.png",
+        }
+        assert result.message.endswith("and 1 more folder")
+
+    def test_an_image_named_twice_runs_once(self, tmp_path):
+        cat = _image(tmp_path / "cat.jpg")
+        result = images.compress([cat, tmp_path / "*.jpg"], workers=1)
+        assert result.output_files == [tmp_path / "cat_opt.jpg"]
+
+    def test_a_pattern_leaves_out_earlier_results(self, tmp_path):
+        _image(tmp_path / "cat.jpg")
+        _image(tmp_path / "photo_opt.jpg")  # no photo.jpg: the user's own name
+        images.compress(tmp_path / "cat.jpg", workers=1)
+
+        result = images.compress(tmp_path / "*.jpg", workers=1)
+
+        assert sorted(path.name for path in result.output_files) == [
+            "cat_opt.jpg",
+            "photo_opt_opt.jpg",
+        ]
+
+    def test_subfolders_keep_their_places(self, photos):
+        made = photos.parent / "photos_optimized"
+        _image(photos / "nested" / "a.jpg")
+
+        result = images.strip(photos, recursive=True, workers=1)
+
+        assert set(result.output_files) == {
+            made / "a.jpg",
+            made / "b.png",
+            made / "nested" / "a.jpg",
+            made / "nested" / "c.jpg",
+        }
+
+    def test_files_that_would_share_a_name_keep_their_type_in_it(self, tmp_path):
+        both = [_image(tmp_path / "x.jpg"), _image(tmp_path / "x.png", fmt="PNG")]
+
+        result = images.convert(both, to="webp", workers=1)
+
+        assert sorted(path.name for path in result.output_files) == [
+            "x_opt_jpg.webp",
+            "x_opt_png.webp",
+        ]
+
+    def test_brackets_in_a_name_are_a_name(self, tmp_path):
+        photo = _image(tmp_path / "trip [1].jpg")
+        result = images.compress([photo], workers=1)
+        assert result.output_files == [tmp_path / "trip [1]_opt.jpg"]

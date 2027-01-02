@@ -107,51 +107,8 @@ class TransactionLog:
             backup = Path(op["backup_path"]) if op["backup_path"] else None
 
             try:
-                if op_type == self.OP_RENAME:
-                    if original and original.exists():
-                        results.append(f"Already restored: {original.name}")
-                    elif new and new.exists():
-                        new.rename(original)
-                        results.append(f"Restored: {new.name} -> {original.name}")
-                    elif backup and backup.exists():
-                        backup.rename(original)
-                        results.append(
-                            f"Restored from backup: {backup.name} -> {original.name}"
-                        )
-                    else:
-                        raise TransactionError(
-                            f"Cannot undo rename: neither {new} nor backup exists"
-                        )
-
-                elif op_type == self.OP_MOVE:
-                    if original and original.exists():
-                        results.append(f"Already restored: {original}")
-                    elif new and new.exists():
-                        original.parent.mkdir(parents=True, exist_ok=True)
-                        new.rename(original)
-                        results.append(f"Restored: {new.name} -> {original}")
-                    elif backup and backup.exists():
-                        original.parent.mkdir(parents=True, exist_ok=True)
-                        backup.rename(original)
-                        results.append(
-                            f"Restored from backup: {backup.name} -> {original}"
-                        )
-                    else:
-                        raise TransactionError(
-                            f"Cannot undo move: neither {new} nor backup exists"
-                        )
-
-                elif op_type == self.OP_DELETE:
-                    if backup and backup.exists():
-                        original.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copy2(backup, original)
-                        results.append(
-                            f"Restored from backup: {backup.name} -> {original.name}"
-                        )
-                    else:
-                        raise TransactionError(
-                            f"Cannot undo delete: no backup found for {original}"
-                        )
+                if op_type in (self.OP_RENAME, self.OP_MOVE, self.OP_DELETE):
+                    results.append(self._put_back(op_type, original, new, backup))
 
                 elif op_type == self.OP_MKDIR:
                     if new and new.is_dir() and not any(new.iterdir()):
@@ -175,6 +132,41 @@ class TransactionLog:
         self.undo_status = "undone"
         self.save()
         return results
+
+    def _put_back(
+        self,
+        op_type: str,
+        original: Optional[Path],
+        new: Optional[Path],
+        backup: Optional[Path],
+    ) -> str:
+        """Put one renamed, moved or deleted file back; what it did, in words."""
+        if original is None:
+            raise TransactionError(
+                f"Cannot undo {op_type}: the log doesn't say where the file was"
+            )
+        shown = str(original) if op_type == self.OP_MOVE else original.name
+        if op_type == self.OP_DELETE:
+            if not (backup and backup.exists()):
+                raise TransactionError(
+                    f"Cannot undo delete: no backup found for {original}"
+                )
+            original.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(backup, original)
+            return f"Restored from backup: {backup.name} -> {shown}"
+        if original.exists():
+            return f"Already restored: {shown}"
+        if new and new.exists():
+            source, done = new, "Restored"
+        elif backup and backup.exists():
+            source, done = backup, "Restored from backup"
+        else:
+            raise TransactionError(
+                f"Cannot undo {op_type}: neither {new} nor backup exists"
+            )
+        original.parent.mkdir(parents=True, exist_ok=True)
+        source.rename(original)
+        return f"{done}: {source.name} -> {shown}"
 
     @classmethod
     def load(

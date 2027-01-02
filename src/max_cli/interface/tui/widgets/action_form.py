@@ -373,7 +373,8 @@ class ActionForm(Vertical):
         def _picked(path: Optional[Path]) -> None:
             if path is None:
                 return
-            if param.multiple and field.value.strip():
+            typed_list = field.value.strip() not in ("", _initial_text(param))
+            if param.multiple and typed_list:
                 # Browse adds to a list instead of replacing it.
                 field.value = f"{field.value.rstrip().rstrip(LIST_SEPARATOR)}{LIST_SEPARATOR} {path}"
             else:

@@ -104,7 +104,10 @@ def order_files(
     if not dry_run and not skip_confirmation(force):
         console.print(
             Panel(
-                Text(f"Target: {folder}\nFiles found: {len(found)}", justify="center"),
+                Text(
+                    f"Target: {folder.expanduser().resolve()}\nFiles found: {len(found)}",
+                    justify="center",
+                ),
                 title="[bold yellow]⚠ Bulk Rename Warning[/bold yellow]",
                 border_style="yellow",
             )
@@ -264,7 +267,7 @@ def secure_delete(
     _run(files_ops.check_shred_target, target=target)
     if not force:
         console.print(
-            f"[red]⚠ This will PERMANENTLY destroy: {escape(target.name)}. "
+            f"[red]⚠ This will PERMANENTLY destroy: {escape(str(target.expanduser().resolve()))}. "
             "No backup is kept, and `max files undo` can't restore it.[/red]"
         )
         if not Confirm.ask("Are you sure?"):

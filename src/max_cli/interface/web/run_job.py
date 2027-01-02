@@ -137,6 +137,8 @@ def run(folder: Path, action_id: str, runs: list[dict[str, Any]]) -> dict[str, A
         with listen(tell):
             result, error = _run_one(action, raw_args)
         target = raw_args.get("target")
+        if isinstance(target, list) and len(target) == 1:
+            (target,) = target  # an image: the action takes several elsewhere
         source = Path(target) if isinstance(target, str) else None
         name = source.name if source else ""
         failures = _failures(result)

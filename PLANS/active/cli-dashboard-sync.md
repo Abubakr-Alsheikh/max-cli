@@ -29,7 +29,7 @@ Whatever you do in the CLI shows up in the dashboard, and whatever you do in the
 
 - [x] **Before 1.0:** downloads from the Download page, CLI commands and batches, and queued tasks the worker finishes write an entry (`core/catalog/activity.py`, 2026-10-04). Cancelled downloads aren't logged. The activity log locks and merges each save, so several processes can write it.
 - [ ] One activity record that every command writes, whether it ran from the CLI, the dashboard, the queue or the agent. Simplest: log in `catalog.runner.run_action` (or `run_each`) and in the queue's action executor, then drop the per-caller logging. Keep one store (AGENTS.md).
-- [ ] `max history` in the CLI reads the same records as the History tab. Today only `max files history` (the undo log) and `max grab history` (the task store) exist.
+- [x] `max history` in the CLI reads the same records as the History tab. Today only `max files history` (the undo log) and `max grab history` (the task store) exist. Done 2027-01-02 (`interface/cli_history.py`).
 - [x] Live updates: the dashboard refreshes the open page every 2 seconds and reloads the task store from disk (`TaskManager.refresh`). Polling, no change counter; good enough so far.
 - [x] Commands started in the CLI appear in the dashboard's Queue as running, with progress, when they're queued (`--queue`, the worker saves progress every `PROGRESS_SAVE_SECONDS`).
 - [x] Decided: no hand-off between processes. Both sides read the same store, and the background worker runs queued work.

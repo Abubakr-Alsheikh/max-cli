@@ -35,7 +35,10 @@ def test_every_command_in_the_skill_exists(text):
     )
     if len(words) == 1 or words[1] == "...":
         return
-    command = group.commands[words[1]]
+    if words[1].startswith("-"):  # a group that is a command: history --failed
+        command, words = group, [words[0], *words]
+    else:
+        command = group.commands[words[1]]
     known = {spelling for param in command.params for spelling in param.opts}
     used = {word for word in words[2:] if word.startswith("-")}
     assert used <= known

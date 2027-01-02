@@ -120,7 +120,8 @@ def _enable_heif() -> None:
         import pillow_heif
     except ImportError as e:
         raise ProcessingError(
-            "HEIC photos need the pillow-heif package: pip install pillow-heif"
+            "HEIC photos need the pillow-heif package: pip install pillow-heif, or"
+            ' uv tool install "max-cli[heic]" when you installed Max with uv.'
         ) from e
     pillow_heif.register_heif_opener()
 

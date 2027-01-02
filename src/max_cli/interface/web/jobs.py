@@ -4,7 +4,6 @@ import itertools
 import json
 import logging
 import os
-import socket
 import subprocess
 import sys
 import threading
@@ -26,6 +25,7 @@ from max_cli.interface.web.run_job import (
     OUTCOME_FILE,
     PROGRESS_FILE,
 )
+from max_cli.interface.web.tls import BROWSER_LEFT
 
 logger = logging.getLogger(__name__)
 
@@ -239,7 +239,7 @@ class Jobs:
                 self._refuse_when_gone(job)
                 del job.partials[key]
                 job.uploads[part.number] = Upload(part.path, kind, part.size, key)
-        except (ConnectionError, socket.timeout):
+        except BROWSER_LEFT:
             with self._lock:
                 if part.connection == connection:
                     part.connection = 0

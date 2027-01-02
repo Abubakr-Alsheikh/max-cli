@@ -1,11 +1,11 @@
 # Image Commands
 
-Every `max images` command takes one file or one folder (not a list or a pattern). With no path, it works on the current folder. Max never overwrites your originals:
+Every `max images` command takes files, folders and patterns such as `"*.png"`, several at once. With no path, it works on the current folder. Max never overwrites your originals:
 
-- For a single file, Max writes `<name>_opt.<ext>` next to it.
-- For a folder, Max writes the results to a sibling folder named `<folder>_optimized`. It reads the folder's own images, not those in subfolders.
+- For a file, or each file a pattern matches, Max writes `<name>_opt.<ext>` next to it. A pattern leaves out results of an earlier run.
+- For a folder, Max writes the results to a sibling folder named `<folder>_optimized`. It reads the folder's own images. Add `--recursive` for those in subfolders: the results keep the same subfolders.
 
-Max reads JPG, PNG, WebP, AVIF, GIF, BMP, TIFF, ICO, TGA, PSD and SVG. It draws an SVG at least 1024 pixels on its longest side, with its transparency, masks and filters. HEIC and HEIF photos need one more package: `pip install pillow-heif`. A result in a format that can't hold transparency (JPG, BMP) gets a white background where the image was transparent.
+Max reads JPG, PNG, WebP, AVIF, GIF, BMP, TIFF, ICO, TGA, PSD and SVG. It draws an SVG at least 1024 pixels on its longest side, with its transparency, masks and filters. HEIC and HEIF photos need one more package: `pip install pillow-heif`, or `uv tool install "max-cli[heic]"` when you installed Max with uv. A result in a format that can't hold transparency (JPG, BMP) gets a white background where the image was transparent.
 
 An animated GIF, PNG, WebP or AVIF keeps its frames and speed when the result is a GIF, WebP or AVIF. Other formats hold one picture: Max keeps the first frame and says so. A GIF made into a PNG becomes a still picture too.
 
@@ -20,7 +20,7 @@ All commands process files in parallel. Use `-j` to set the number of workers (d
 Compress, resize and convert images in one pass.
 
 ```bash
-max images compress [TARGET] [-q QUALITY] [-s SCALE] [-m MAX_PX] [--size SIZE] [--jpeg] [--quantize] [--strip | --keep] [-j WORKERS]
+max images compress [TARGETS...] [-q QUALITY] [-s SCALE] [-m MAX_PX] [--size SIZE] [--jpeg] [--quantize] [--strip | --keep] [-j WORKERS] [--recursive]
 ```
 
 **Options:**
@@ -33,6 +33,7 @@ max images compress [TARGET] [-q QUALITY] [-s SCALE] [-m MAX_PX] [--size SIZE] [
 - `--quantize` - Lossy PNG compression (256 colors)
 - `--strip` / `--keep` - Remove or keep EXIF metadata (default: `--strip`)
 - `-j` - Number of parallel workers (default: 4)
+- `--recursive` - With a folder or pattern: look in subfolders too
 
 **Examples:**
 
@@ -41,6 +42,8 @@ max images compress ./photos
 max images compress photo.jpg -q 70
 max images compress ./photos -m 1080 --jpeg
 max images compress ./photos --size 2MB      # each photo under 2 MB
+max images compress a.jpg b.png "scans/*.png"
+max images compress ./photos --recursive     # subfolders too
 ```
 
 ## resize
@@ -48,7 +51,7 @@ max images compress ./photos --size 2MB      # each photo under 2 MB
 Change image dimensions.
 
 ```bash
-max images resize [TARGET] [-w WIDTH] [-h HEIGHT] [-s SCALE] [-j WORKERS]
+max images resize [TARGETS...] [-w WIDTH] [-h HEIGHT] [-s SCALE] [-j WORKERS] [--recursive]
 ```
 
 **Options:**
@@ -57,6 +60,7 @@ max images resize [TARGET] [-w WIDTH] [-h HEIGHT] [-s SCALE] [-j WORKERS]
 - `-h` - Height in pixels
 - `-s` - Scale as a percentage
 - `-j` - Number of parallel workers (default: 4)
+- `--recursive` - With a folder or pattern: look in subfolders too
 
 Here `-h` means height, so use `--help` for the command's help.
 
@@ -72,13 +76,14 @@ max images resize ./photos -s 50
 Convert images to another format.
 
 ```bash
-max images convert [TARGET] --to FORMAT [-j WORKERS]
+max images convert [TARGETS...] --to FORMAT [-j WORKERS] [--recursive]
 ```
 
 **Options:**
 
 - `--to` - Target format: `webp`, `jpg` (or `jpeg`), `png`, `avif`, `gif`, `bmp`, `tiff` or `ico` (required)
 - `-j` - Number of parallel workers (default: 4)
+- `--recursive` - With a folder or pattern: look in subfolders too
 
 **Example:**
 
@@ -93,12 +98,13 @@ max images convert icon.png --to ico
 Remove GPS and EXIF data from images.
 
 ```bash
-max images strip [TARGET] [-j WORKERS]
+max images strip [TARGETS...] [-j WORKERS] [--recursive]
 ```
 
 **Options:**
 
 - `-j` - Number of parallel workers (default: 4)
+- `--recursive` - With a folder or pattern: look in subfolders too
 
 **Example:**
 

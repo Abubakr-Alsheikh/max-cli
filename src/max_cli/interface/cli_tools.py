@@ -54,7 +54,9 @@ def paste_image(
         if not skip_confirmation(False):
             from rich.prompt import Confirm
 
-            if not Confirm.ask(f"{escape(str(target))} already exists. Overwrite it?"):
+            if not Confirm.ask(
+                f"{escape(str(target.resolve()))} already exists. Overwrite it?"
+            ):
                 console.print("[dim]Cancelled. The file was not changed.[/dim]")
                 return
         overwrite = True

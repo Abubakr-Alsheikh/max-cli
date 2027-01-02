@@ -13,6 +13,7 @@ Max CLI provides these command groups:
 - [Tools](tools.md) - QR codes and clipboard helpers (`max tools`)
 - [Config](config.md) - API keys and settings (`max config`)
 - [Dashboard](dashboard.md) - Interactive terminal dashboard (`max`, or `max dashboard`)
+- [History](history.md) - What Max did, from anywhere (`max history`)
 - [Update and Doctor](update.md) - Update Max, and check its setup (`max update`, `max doctor`)
 - [Serve](serve.md) - The video, audio, image and PDF tools as a page in your browser (`max serve`)
 - [Skill](skill.md) - Teach Claude Code, Codex and other AI agents to use Max (`max skill install`)

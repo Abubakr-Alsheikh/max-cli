@@ -14,7 +14,7 @@ from textual.widget import Widget
 from textual.widgets import Footer
 
 from max_cli.interface.tui.commands import GROUP_PAGES, ActionCommands
-from max_cli.interface.tui.messages import AskAI, OpenFile, OpenPage
+from max_cli.interface.tui.messages import AskAI, OpenFile, OpenPage, RunAgain
 from max_cli.interface.tui.sync_output import with_synchronized_output
 from max_cli.interface.tui.theme import MAX_CYBER, THEME_NAME
 from max_cli.interface.tui.tool_pages import TOOL_PAGES
@@ -389,6 +389,8 @@ class MaxDashboardApp(App):
             page.show_action(name, focus=True, **(values or {}))
         elif isinstance(page, ExtrasPanel):
             page.show_action(name, **(values or {}))
+        elif isinstance(page, DownloadPanel) and values:
+            page.check_link(str(values.get("url", "")))
 
     # --- work keys -----------------------------------------------------------
 
@@ -592,6 +594,10 @@ class MaxDashboardApp(App):
         page = self.query_one(f"#{message.page_id}-panel", ToolPage)
         self.navigate(message.page_id)
         page.open_file(message.path)
+
+    def on_run_again(self, message: RunAgain) -> None:
+        self.open_action(message.action_id, message.values)
+        self.notify("Filled in as it ran before. Check it, then press Run (Ctrl+R).")
 
     def on_ask_ai(self, message: AskAI) -> None:
         """Home's ask bar: open the AI page with the request."""

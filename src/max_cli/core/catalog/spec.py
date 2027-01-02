@@ -87,6 +87,9 @@ class Param:
     # Takes a list: repeated options (-f a -f b) or several arguments on the
     # CLI, a JSON array from the agent, LIST_SEPARATOR-separated form text.
     multiple: bool = False
+    # With `multiple`: each file gives its own result, so the web page runs
+    # one file at a time. False when they become one result (pdf.merge).
+    separate: bool = False
     # One file per run, but callers may give several files, a folder or a
     # pattern: catalog.batch runs the action once per file. The operation
     # still takes one path.

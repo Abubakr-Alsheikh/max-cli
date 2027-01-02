@@ -14,7 +14,8 @@ from collections.abc import Mapping
 from functools import cache
 from typing import Any, Callable, Optional, TypeVar
 
-from max_cli.core.catalog.spec import Action
+from max_cli.common.typed_path import typed_path
+from max_cli.core.catalog.spec import PATH_KINDS, Action
 from max_cli.core.operations.result import ActionResult
 
 logger = logging.getLogger(__name__)
@@ -38,11 +39,15 @@ def record(
     """One finished run of `action`: its result, or the error that stopped it."""
     from max_cli.common.activity_log import ActivityLog
 
+    paths = {param.name for param in action.params if param.kind in PATH_KINDS}
+    on = {param.name for param in action.params if param.default is True}
     details: dict[str, Any] = {
         "args": {
-            name: _text(value)
+            name: _full_path(value) if name in paths else _text(value)
             for name, value in args.items()
-            if name not in NOT_ARGUMENTS and value not in (None, "", False, [])
+            if name not in NOT_ARGUMENTS
+            and value not in (None, "", [])
+            and (value is not False or name in on)  # off, and usually on
         }
     }
     if via:
@@ -107,7 +112,15 @@ def _since(started: float) -> float:
     return time.monotonic() - started
 
 
+def _full_path(value: Any) -> Any:
+    """Paths from the drive on: "a.mp4" means nothing in another folder, where
+    History's Run again may start."""
+    if isinstance(value, (list, tuple)):
+        return [_full_path(item) for item in value]
+    return str(typed_path(str(value)).absolute())
+
+
 def _text(value: Any) -> Any:
     if isinstance(value, (list, tuple)):
-        return ", ".join(str(item) for item in value)
+        return [str(item) for item in value]
     return value if isinstance(value, (int, float, bool)) else str(value)

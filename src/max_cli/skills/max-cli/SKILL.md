@@ -52,6 +52,7 @@ Never run a bare `max`, `max dashboard` or `max ai chat`: they are interactive s
 - **Questions:** with no terminal to answer in, a command that asks for confirmation stops with exit code 1 and changes nothing.
 - **FFmpeg:** without a terminal Max won't offer to download it. `max config setup-ffmpeg` installs it; ask the user first.
 - **Long work:** add `--queue` where the command has it. It returns at once; `max queue status` shows the jobs, `max queue history` how they ended, and `max queue cancel ID` stops one.
+- **What ran before:** `max history` lists it, `max history --failed` only the failures.
 - **Paths:** quote any path with spaces.
 
 ## Ask the user first

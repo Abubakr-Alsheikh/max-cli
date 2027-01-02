@@ -1998,7 +1998,11 @@ class DownloadPanel(Vertical):
         entry = self._selected_history()
         if entry is None:
             return
-        self.query_one("#dl-url", Input).value = entry.get("url", "")
+        self.check_link(entry.get("url", ""))
+
+    def check_link(self, url: str) -> None:
+        """Put a link in the box and check it, ready to download again."""
+        self.query_one("#dl-url", Input).value = url
         self._check()
         self.query_one("#dl-url", Input).focus()
 

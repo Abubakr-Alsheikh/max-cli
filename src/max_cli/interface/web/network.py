@@ -3,7 +3,7 @@
 import re
 import socket
 from dataclasses import dataclass
-from ipaddress import IPv4Address
+from ipaddress import IPv4Address, IPv4Network
 
 from max_cli.common.exceptions import ValidationError
 
@@ -16,6 +16,9 @@ VIRTUAL_ADAPTER = re.compile(
 # A VPN's adapter often has an odd name, but its network holds one address.
 ONE_ADDRESS_NETMASK = "255.255.255.255"
 HOME_NETWORK = "192.168."
+# Tailscale's addresses. Some providers use them too, so Max takes one only
+# when --address names it.
+SHARED_ADDRESSES = IPv4Network("100.64.0.0/10")
 
 
 @dataclass(frozen=True)
@@ -38,9 +41,8 @@ def _adapters() -> list[Adapter]:
             if item.family != socket.AF_INET:
                 continue
             address = IPv4Address(item.address)
-            if address.is_private and not (
-                address.is_loopback or address.is_link_local
-            ):
+            private = address.is_private or address in SHARED_ADDRESSES
+            if private and not (address.is_loopback or address.is_link_local):
                 found.append(Adapter(name, item.address, item.netmask or ""))
     return found
 
@@ -60,6 +62,7 @@ def lan_address(wanted: str = "") -> str:
         adapter
         for adapter in adapters
         if adapter.netmask != ONE_ADDRESS_NETMASK
+        and IPv4Address(adapter.address) not in SHARED_ADDRESSES
         and not VIRTUAL_ADAPTER.search(adapter.name)
     ]
     if not usable:

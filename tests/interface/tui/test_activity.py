@@ -246,3 +246,58 @@ def test_clear_empties_the_log_for_every_reader():
 
     assert ActivityLog().clear() == 1
     assert ActivityLog().get_entries() == []
+
+
+# --- run again --------------------------------------------------------------------
+
+
+async def _again(pilot, app) -> None:
+    app.navigate("activity")
+    app.query_one(ActivityPanel).show_tab("history")
+    await wait_until(pilot, lambda: _rows(app, "#history-table") == 1)
+    await wait_until(
+        pilot, lambda: not app.query_one("#history-again", Button).disabled
+    )
+    app.query_one("#history-again", Button).press()
+
+
+@pytest.mark.asyncio
+async def test_run_again_fills_the_form_as_it_ran(tmp_path):
+    from max_cli.interface.tui.app import MaxDashboardApp
+    from max_cli.interface.tui.widgets.tool_page import ToolPage
+
+    photo = tmp_path / "a.png"
+    ActivityLog().add_entry(
+        "images",
+        "compress",
+        "success",
+        {"args": {"target": [str(photo)], "quality": "60", "strip": False}},
+    )
+    app = MaxDashboardApp()
+    async with app.run_test(size=SIZE) as pilot:
+        await _again(pilot, app)
+        page = app.query_one("#images-panel", ToolPage)
+
+        def filled() -> bool:
+            form = page.form
+            return (
+                bool(form and form.query("#field-quality"))
+                and form.values()["quality"] == "60"
+            )
+
+        assert await wait_until(pilot, filled)
+        values = page.form.values()
+
+    assert (values["target"], values["strip"]) == (str(photo), False)
+
+
+@pytest.mark.asyncio
+async def test_an_ai_request_has_no_form_to_run_again():
+    ActivityLog().add_entry("ai", "agent", "success", {"prompt": "hello"})
+    app = ActivityApp()
+    async with app.run_test(size=SIZE) as pilot:
+        app.query_one(ActivityPanel).show_tab("history")
+        await wait_until(pilot, lambda: _rows(app, "#history-table") == 1)
+        disabled = app.query_one("#history-again", Button).disabled
+
+    assert disabled

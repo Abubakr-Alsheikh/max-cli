@@ -45,6 +45,8 @@ def _cli_commands(group_name: str) -> dict[str, Any]:
 
 
 def _normalize(value: Any) -> Any:
+    if isinstance(value, (list, tuple)):
+        return [_normalize(item) for item in value]
     return str(value) if isinstance(value, Path) else value
 
 
@@ -97,7 +99,11 @@ def test_cli_options_match_the_catalog(group_name: str, action: Action):
         if not param.required:
             # A Setting default: the CLI read the same setting at import time.
             expected = _normalize(param.resolved_default())
-            assert _normalize(cli_param.default) == expected, param.name
+            given = _normalize(cli_param.default)
+            # Click before 8.2 takes no default for several arguments: the
+            # command fills it in (test_cli_images.py checks).
+            filled_in = cli_param.nargs == -1 and not given
+            assert filled_in or given == expected, param.name
         if param.cli:
             assert set(cli_param.opts) == set(param.cli), param.name
         else:
