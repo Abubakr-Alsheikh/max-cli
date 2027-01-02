@@ -27,7 +27,11 @@ from max_cli.common.exceptions import (
     ValidationError,
 )
 from max_cli.core.operations.result import ActionResult
-from max_cli.core.presets import PDF_COMPRESS_DPI, PDF_COMPRESS_QUALITY
+from max_cli.core.presets import (
+    PDF_COMPRESS_DPI,
+    PDF_COMPRESS_QUALITY,
+    PDF_PASSWORD_LENGTH,
+)
 
 if TYPE_CHECKING:
     from max_cli.common.events import EventEmitter
@@ -282,7 +286,7 @@ def split(
     pdf_engine = _engine(engine)
     try:
         total_pages = pdf_engine.get_page_count(target)
-    except Exception as e:  # fitz raises its own types for damaged files
+    except Exception as e:  # PyMuPDF raises its own types for damaged files
         raise ProcessingError(f"Failed to read PDF: {e}") from e
     if list_pages:
         return ActionResult(
@@ -345,6 +349,10 @@ def lock(
     _require_file(target)
     if not password:
         raise ValidationError("Enter a password.")
+    if len(password) > PDF_PASSWORD_LENGTH:
+        raise ValidationError(
+            f"A PDF password has at most {PDF_PASSWORD_LENGTH} characters."
+        )
     output = output or _sibling(target, "_locked")
     _engine(engine).set_password(target, output, password)
     return ActionResult(True, f"Encrypted file saved to: {output}", [output])

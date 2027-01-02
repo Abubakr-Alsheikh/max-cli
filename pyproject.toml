@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "max-cli"
-version = "1.2.1"
+version = "1.2.2"
 description = "The Local, Fast, & Lazy Terminal Assistant for high-performance tasks."
 authors = [{name = "Abubakr Alsheikh", email = "abubakralsheikh@outlook.com"}]
 readme = "README.md"
@@ -31,7 +31,7 @@ dependencies = [
     "rich>=13.0.0",
     "shellingham>=1.5.0",
     "pillow>=10.0.0",
-    "pymupdf>=1.22.0",
+    "pymupdf>=1.24.3",
     "resvg-py>=0.2.0",
     "pydantic-settings>=2.0.0",
     "openai>=1.0.0",
@@ -66,6 +66,10 @@ tui = []
 
 [project.scripts]
 max = "max_cli.main:main"
+
+# `max skill install` copies this file; setuptools ships only .py by default.
+[tool.setuptools.package-data]
+max_cli = ["skills/*/SKILL.md", "interface/web/static/*"]
 
 [tool.ruff]
 line-length = 88

@@ -23,6 +23,7 @@ from textual.widgets import Button, Input, Static
 
 from max_cli.core.catalog import get_action
 from max_cli.interface.tui.messages import OpenFile
+from max_cli.interface.tui.text import HEADER_MARK
 from max_cli.interface.tui.widgets.action_form import ActionForm
 from max_cli.interface.tui.widgets.sidebar import SECTION_KEYS
 
@@ -72,7 +73,7 @@ class ExtrasPanel(Vertical):
         margin-bottom: 1;
     }
     ExtrasPanel .extras-card:focus-within {
-        border: round $primary;
+        border: round $accent;
     }
     ExtrasPanel ActionForm {
         padding: 0;
@@ -137,7 +138,7 @@ class ExtrasPanel(Vertical):
     @staticmethod
     def _brand() -> Content:
         return Content.assemble(
-            ("◢◤ ", "bold $secondary"),
+            HEADER_MARK,
             ("EXTRAS", "bold $primary"),
             (" // QR CODES AND THE CLIPBOARD\n", "bold"),
             (
@@ -167,9 +168,11 @@ class ExtrasPanel(Vertical):
     def _form(self, name: str) -> ActionForm:
         return self.query_one(f"#extras-{name}-card ActionForm", ActionForm)
 
-    def show_action(self, name: str) -> None:
+    def show_action(self, name: str, **values: Any) -> None:
         """Bring an action's card into view with its first field focused
-        (Ctrl+P)."""
+        (Ctrl+P), and any `values` filled in (Ctrl+Y)."""
+        for key, value in values.items():
+            self._form(name).set_value(key, value)
         card = self.query_one(f"#extras-{name}-card", Vertical)
         card.scroll_visible(animate=False)
         first = card.query(Input).first()
@@ -179,7 +182,6 @@ class ExtrasPanel(Vertical):
 
     @on(ActionForm.Finished)
     def _on_finished(self, event: ActionForm.Finished) -> None:
-        event.stop()
         result = event.result
         if not result.ok:
             return

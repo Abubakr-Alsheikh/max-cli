@@ -16,6 +16,8 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, OptionList, Static
 from textual.widgets.option_list import Option
 
+from max_cli.interface.tui.widgets.clearable_input import ClearableInput
+
 MAX_SHOWN = 300  # options in the list at once; search narrows the rest
 
 
@@ -67,7 +69,9 @@ class ModelPicker(ModalScreen[Optional[str]]):
     def compose(self) -> ComposeResult:
         with Vertical(id="mp-box"):
             yield Static(self._heading, id="mp-title")
-            yield Input(placeholder="Search, or type any model name", id="mp-search")
+            yield ClearableInput(
+                placeholder="Search, or type any model name", id="mp-search"
+            )
             yield OptionList(id="mp-list")
             yield Static("", id="mp-hint")
 

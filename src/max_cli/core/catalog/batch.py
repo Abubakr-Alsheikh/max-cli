@@ -28,6 +28,7 @@ from typing import Any, Callable, Optional
 
 from max_cli.common.exceptions import ValidationError
 from max_cli.common.file_kinds import kind_of
+from max_cli.common.typed_path import typed_path
 from max_cli.core.catalog import runner
 from max_cli.core.catalog.runner import _is_empty, _list_items, coerce_args
 from max_cli.core.catalog.spec import Action, Param
@@ -70,7 +71,7 @@ def is_batch(action: Action, raw_args: Mapping[str, Any]) -> bool:
     items = _items(value)
     if len(items) != 1:
         return len(items) > 1
-    path = Path(str(items[0])).expanduser()
+    path = typed_path(str(items[0]))
     return _is_pattern(path) or path.is_dir()
 
 
@@ -88,7 +89,7 @@ def expand_each(
     named: list[Path] = []
     found: list[Path] = []
     for item in items:
-        path = Path(str(item)).expanduser()
+        path = typed_path(str(item))
         if path.is_dir():
             found += _folder_files(path, param, recursive)
         elif _is_pattern(path):

@@ -23,6 +23,7 @@ from max_cli.core.presets import (
     SILENCE_MIN_SECONDS,
     SILENCE_PADDING_SECONDS,
     SILENCE_THRESHOLD_DB,
+    VIDEO_FORMATS,
     VIDEO_TO_AUDIO_BITRATES,
     bitrate_for_quality,
     crf_for_level,
@@ -218,6 +219,10 @@ def convert(
     target: Path, format: str = "mp4", *, engine: Optional["MediaEngine"] = None
 ) -> ActionResult:
     _require_file(target)
+    if format not in VIDEO_FORMATS:
+        raise ValidationError(
+            f"Unknown format '{format}'. Choose one of: {', '.join(VIDEO_FORMATS)}."
+        )
     output = target.parent / f"{target.stem}.{format}"
     _engine(engine).convert_format(target, output)
     return ActionResult(True, f"Converted file: {output}", [output])

@@ -76,6 +76,30 @@ def test_the_queue_worker_logs_the_jobs_it_runs(monkeypatch, tmp_path):
     assert entry.details["via"] == "queue"
 
 
+def test_a_job_cancelled_while_it_ran_is_no_failure_in_the_log(monkeypatch, tmp_path):
+    """The worker ends a cancelled job's FFmpeg; the error that follows is
+    the cancel, not a failure for Home and History to count."""
+    from max_cli.common.exceptions import OperationCancelled
+    from max_cli.core.catalog import runner
+    from max_cli.core.engines.task_queue import TaskStatus
+
+    task = TaskItem(
+        type=TaskType.ACTION,
+        payload={"action": "video.compress", "args": {"target": str(tmp_path)}},
+    )
+
+    def killed(action, args, **hooks):
+        task.status = TaskStatus.CANCELLED
+        raise RuntimeError("FFmpeg Error: killed")
+
+    monkeypatch.setattr(runner, "run_action", killed)
+
+    with pytest.raises(OperationCancelled):
+        runner._action_executor(task)
+
+    assert ActivityLog().get_entries() == []
+
+
 def test_a_cli_batch_is_one_entry(monkeypatch, tmp_path):
     from max_cli.core.catalog import runner
     from max_cli.interface.batch_cli import run_batch
@@ -115,3 +139,45 @@ def test_an_entry_added_later_comes_first_on_the_same_timestamp(monkeypatch):
     newest, older = ActivityLog().get_entries(limit=2)
 
     assert (newest.category, older.category) == ("ai", "files")
+
+
+def test_a_password_never_reaches_the_log(dummy_pdf):
+    run_recorded(pdf.lock, target=dummy_pdf, password="hunter2")
+
+    assert _only_entry().details["args"]["password"] == "(hidden)"
+    assert "hunter2" not in ActivityLog.LOG_FILE.read_text(encoding="utf-8")
+
+
+def test_the_next_save_hides_a_password_an_older_max_logged():
+    import json
+
+    old = {
+        "id": "old",
+        "timestamp": "2026-10-01T10:00:00",
+        "category": "pdf",
+        "action": "lock",
+        "status": "success",
+        "details": {"args": {"target": "a.pdf", "password": "hunter2"}},
+    }
+    ActivityLog.LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+    ActivityLog.LOG_FILE.write_text(json.dumps([old]), encoding="utf-8")
+
+    ActivityLog().add_entry("pdf", "merge", "success")
+
+    saved = ActivityLog.LOG_FILE.read_text(encoding="utf-8")
+    assert "hunter2" not in saved and "a.pdf" in saved
+
+
+def test_every_secret_param_is_hidden_in_the_log():
+    from max_cli.common.activity_log import SECRET_ARGUMENTS
+    from max_cli.core.catalog import group_names, load_group
+    from max_cli.core.catalog.spec import ParamKind
+
+    secrets = {
+        param.name
+        for group in group_names()
+        for action in load_group(group).actions
+        for param in action.params
+        if param.kind == ParamKind.SECRET
+    }
+    assert secrets <= SECRET_ARGUMENTS

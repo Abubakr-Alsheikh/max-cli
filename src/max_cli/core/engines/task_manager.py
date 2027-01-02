@@ -2,11 +2,11 @@ import json
 import logging
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 from max_cli.common.atomic import atomic_write_json
 from max_cli.common.exceptions import MaxError
@@ -20,12 +20,14 @@ from max_cli.core.engines.task_queue import (
     get_executor,
 )
 
+if TYPE_CHECKING:
+    from psutil import Process
+
 logger = logging.getLogger(__name__)
 
 HISTORY_LIMIT = 200
 IDLE_POLL_SECONDS = 2
 BETWEEN_TASKS_SECONDS = 1
-WORKER_STOP_TIMEOUT_SECONDS = 5
 STORE_LOCK_NAME = "queue.lock"  # held while a process reads, changes, saves
 WORKER_LOCK_NAME = "worker.lock"  # held by the one process running tasks
 STORE_LOCK_TIMEOUT_SECONDS = 30
@@ -36,9 +38,10 @@ READ_RETRY_SECONDS = 0.1
 CORRUPT_SUFFIX = ".corrupt-"  # queue.json.corrupt-20261004-150531
 PROGRESS_SAVE_SECONDS = 2  # a running task's progress reaches the file
 WORKER_IDLE_EXIT_SECONDS = 30  # the background worker stops after this
+CHILD_STOP_WAIT_SECONDS = 5  # a cancelled task's programs get this long to end
 WORKER_BUSY = (
-    "Another Max process is running the queue (the dashboard or the "
-    "background worker); it will run these tasks."
+    "Another Max process is running the queue (the background worker or "
+    "max queue process); it will run these tasks."
 )
 INTERRUPTED_NOTE = "Interrupted: the worker running it stopped. It runs again."
 WORKER_DIED_NOTE = (
@@ -66,9 +69,9 @@ class TaskManager:
     another's work. A reload updates the task objects this process already
     holds, by id, instead of replacing them.
 
-    Only the process holding worker.lock runs tasks: the dashboard's worker
-    thread, `max queue process` or the background worker, whichever got it
-    first. While a task runs, its progress is saved every few seconds, and a
+    Only the process holding worker.lock runs tasks: `max queue process`
+    or the background worker (which the dashboard and `--queue` commands
+    start), whichever got it first. While a task runs, its progress is saved every few seconds, and a
     cancel saved by another process reaches it on the next save.
     """
 
@@ -82,10 +85,11 @@ class TaskManager:
         self._queue: list[TaskItem] = []
         self._history: list[TaskItem] = []
         self._lock = threading.Lock()
-        self._running = False
-        self._worker_thread: Optional[threading.Thread] = None
         # The task this process runs now: a reload keeps this object.
         self._running_task: Optional[TaskItem] = None
+        # The background worker runs nothing but tasks, so the programs it
+        # started belong to the running task: a cancel ends them.
+        self._stops_children = False
         self._worker_lock = FileLock(self.QUEUE_DIR / WORKER_LOCK_NAME)
         self._ensure_dirs()
         self.refresh()
@@ -277,40 +281,61 @@ class TaskManager:
             return True
 
     def cancel(self, task_id: str) -> bool:
-        """Cancel a queued task.
+        """Cancel a queued task. See cancel_tasks."""
+        return bool(self.cancel_tasks([task_id]))
+
+    def cancel_tasks(self, task_ids: Iterable[str]) -> list[str]:
+        """Cancel queued tasks in one save; the ids it cancelled.
 
         Pending/paused tasks leave the queue immediately. A running task is
-        marked CANCELLED; the process running it sees that on its next save
-        and archives it when its executor returns.
+        marked CANCELLED; the process running it sees that on its next save,
+        stops the programs it started (the background worker; see
+        _stop_children) and archives it when its executor returns.
         """
+        wanted = set(task_ids)
+        cancelled = []
         with self._store(history=False):
-            item = self._find(task_id)
-            if item is None:
-                return False
-            if item.status == TaskStatus.RUNNING:
-                item.status = TaskStatus.CANCELLED
-            elif item.status in (TaskStatus.PENDING, TaskStatus.PAUSED):
-                item.status = TaskStatus.CANCELLED
-                self._queue.remove(item)
-            else:
-                return False
-            return True
+            for item in list(self._queue):
+                if item.id not in wanted:
+                    continue
+                if item.status == TaskStatus.RUNNING:
+                    item.status = TaskStatus.CANCELLED
+                elif item.status in (TaskStatus.PENDING, TaskStatus.PAUSED):
+                    item.status = TaskStatus.CANCELLED
+                    self._queue.remove(item)
+                else:
+                    continue
+                cancelled.append(item.id)
+        return cancelled
 
     def pause(self, task_id: str) -> bool:
-        with self._store(history=False):
-            item = self._find(task_id)
-            if item is None or item.status != TaskStatus.PENDING:
-                return False
-            item.status = TaskStatus.PAUSED
-            return True
+        return bool(self.pause_tasks([task_id]))
+
+    def pause_tasks(self, task_ids: Iterable[str]) -> list[str]:
+        """Hold pending tasks back, in one save; the ids it paused."""
+        return self._switch(task_ids, TaskStatus.PENDING, TaskStatus.PAUSED)
 
     def resume(self, task_id: str) -> bool:
+        return bool(self.resume_tasks([task_id]))
+
+    def resume_tasks(self, task_ids: Iterable[str]) -> list[str]:
+        """Put paused tasks back in line, in one save; the ids it resumed."""
+        return self._switch(task_ids, TaskStatus.PAUSED, TaskStatus.PENDING)
+
+    def _switch(
+        self, task_ids: Iterable[str], before: TaskStatus, after: TaskStatus
+    ) -> list[str]:
+        """Move the given tasks in state `before` to `after`. One save for
+        all of them: a loop of single saves froze the dashboard for seconds
+        with a long queue."""
+        wanted = set(task_ids)
+        switched = []
         with self._store(history=False):
-            item = self._find(task_id)
-            if item is None or item.status != TaskStatus.PAUSED:
-                return False
-            item.status = TaskStatus.PENDING
-            return True
+            for item in self._queue:
+                if item.id in wanted and item.status == before:
+                    item.status = after
+                    switched.append(item.id)
+        return switched
 
     def retry(self, task_id: str) -> Optional[TaskItem]:
         """Reset a task to pending. Running tasks are left alone (returns None)."""
@@ -429,29 +454,9 @@ class TaskManager:
 
     # --- running tasks ------------------------------------------------------------
 
-    @property
-    def is_worker_running(self) -> bool:
-        """True while this process runs queued tasks (the dashboard is open)."""
-        return self._running
-
     def worker_alive(self) -> bool:
         """True while some process (this one included) runs the queue."""
         return is_locked(self.QUEUE_DIR / WORKER_LOCK_NAME)
-
-    def start_worker(self) -> None:
-        if self._running:
-            return
-        self._running = True
-        self._worker_thread = threading.Thread(target=self._process_loop, daemon=True)
-        self._worker_thread.start()
-
-    def stop_worker(self, wait: bool = True) -> None:
-        """Stop after the current task. `wait` False returns at once: the
-        daemon thread ends with the process, and a running task goes back
-        to pending when the next worker starts."""
-        self._running = False
-        if self._worker_thread and wait:
-            self._worker_thread.join(timeout=WORKER_STOP_TIMEOUT_SECONDS)
 
     def process_now(
         self, max_tasks: int = 0, task_type: Optional[TaskType] = None
@@ -486,6 +491,7 @@ class TaskManager:
         live worker and started none, so this worker picks the task up.
         """
         processed = 0
+        self._stops_children = True
         while self._worker_lock.acquire(timeout=WORKER_START_WAIT_SECONDS):
             try:
                 self._recover_orphans()
@@ -503,24 +509,8 @@ class TaskManager:
                 return processed
         return processed or None
 
-    def _process_loop(self) -> None:
-        while self._running:
-            try:
-                if not self._worker_lock.held:
-                    if not self._worker_lock.acquire(timeout=0):
-                        time.sleep(IDLE_POLL_SECONDS)  # another process runs it
-                        continue
-                    self._recover_orphans()
-            except TaskManagerError as exc:
-                logger.warning("Task queue unavailable: %s", exc)
-                time.sleep(IDLE_POLL_SECONDS)
-                continue
-            ran = self._try_next()
-            time.sleep(BETWEEN_TASKS_SECONDS if ran else IDLE_POLL_SECONDS)
-        self._worker_lock.release()
-
     def _try_next(self) -> bool:
-        """_process_next for the worker loops: a store that stays busy or
+        """_process_next for the worker loop: a store that stays busy or
         unreadable counts as nothing run, so the worker waits and tries
         again instead of dying."""
         try:
@@ -618,8 +608,9 @@ class TaskManager:
             return
 
         stop_watching = threading.Event()
+        earlier = _children() if self._stops_children else set()
         watcher = threading.Thread(
-            target=self._watch, args=(stop_watching,), daemon=True
+            target=self._watch, args=(stop_watching, earlier), daemon=True
         )
         watcher.start()
         try:
@@ -652,15 +643,24 @@ class TaskManager:
                 task.output_path = result.get("output_path")
             self._archive(task)
 
-    def _watch(self, stop: threading.Event) -> None:
+    def _watch(self, stop: threading.Event, earlier: "set[Process]") -> None:
         """While a task runs: save its progress for other processes to show,
-        and pick up a cancel they saved (the reload takes it)."""
+        and pick up a cancel they saved (the reload takes it).
+
+        In the background worker a cancel also ends the programs the task
+        started, all but the `earlier` ones (FFmpeg has no other way to hear
+        it), so the task stops now instead of when FFmpeg finishes. It looks
+        again each round: a program can start just after the cancel."""
         while not stop.wait(PROGRESS_SAVE_SECONDS):
             try:
                 with self._store(history=False):
                     pass
             except TaskManagerError:
                 continue  # the store stayed busy; save on the next round
+            task = self._running_task
+            cancelled = task is not None and task.status == TaskStatus.CANCELLED
+            if cancelled and self._stops_children:
+                _stop_children(earlier)
 
 
 def _merge(
@@ -677,6 +677,41 @@ def _merge(
     for name in TaskItem.model_fields:
         setattr(held, name, getattr(saved, name))
     return held
+
+
+def _children() -> "set[Process]":
+    """This process's child programs. A Process equals another only with the
+    same id and start time, so a reused id isn't taken for the old program."""
+    import psutil
+
+    try:
+        return set(psutil.Process().children(recursive=True))
+    except psutil.Error as exc:
+        logger.warning("Could not list the programs Max runs: %s", exc)
+        return set()
+
+
+def _stop_children(earlier: "set[Process]") -> None:
+    """End this process's child programs but the `earlier` ones: terminate,
+    then kill the ones still there after CHILD_STOP_WAIT_SECONDS.
+
+    Their start times don't tell: Linux counts from a boot time in whole
+    seconds, so a program could look older than the task that started it."""
+    import psutil
+
+    started_by_task = []
+    for child in _children() - earlier:
+        try:
+            child.terminate()
+            started_by_task.append(child)
+        except psutil.Error:
+            continue  # ended already, or not ours to stop
+    _gone, alive = psutil.wait_procs(started_by_task, timeout=CHILD_STOP_WAIT_SECONDS)
+    for child in alive:
+        try:
+            child.kill()
+        except psutil.Error:
+            continue
 
 
 def _read_text(path: Path) -> Optional[str]:

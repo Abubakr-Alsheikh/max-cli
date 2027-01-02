@@ -2,19 +2,28 @@
 
 A CLI command that queues work calls `start_background_worker()`: it starts
 `max queue worker` detached from the terminal unless some process already
-runs the queue (the dashboard, or a worker started earlier). The worker
-runs every queued task, waits WORKER_IDLE_EXIT_SECONDS for more, then
-exits. Closing the terminal doesn't stop it.
+runs the queue (a worker started earlier). The dashboard starts one too,
+so FFmpeg's work never shares the dashboard's process. The worker runs
+every queued task, waits WORKER_IDLE_EXIT_SECONDS for more, then exits.
+Closing the terminal or the dashboard doesn't stop it.
+
+The worker runs below normal priority (`lower_priority`), and the FFmpeg
+and yt-dlp it starts inherit that: the dashboard and the user's own apps
+get the processor first, and the jobs take what's left.
 """
 
+import logging
 import subprocess
 import sys
 from pathlib import Path
 
 from max_cli.core.engines.task_manager import get_task_manager
 
+logger = logging.getLogger(__name__)
+
 WORKER_LOG_NAME = "worker.log"
 WORKER_COMMAND = ("-m", "max_cli.main", "queue", "worker")
+WORKER_NICENESS = 10  # POSIX nice value: below normal, above idle
 
 
 def worker_log_path() -> Path:
@@ -58,3 +67,19 @@ def _detached() -> dict:
             | subprocess.CREATE_NEW_PROCESS_GROUP
         }
     return {"start_new_session": True}
+
+
+def lower_priority() -> None:
+    """Run this process below normal priority; programs it starts inherit
+    it (Windows BELOW_NORMAL_PRIORITY_CLASS, POSIX nice WORKER_NICENESS)."""
+    import psutil
+
+    process = psutil.Process()
+    try:
+        if sys.platform == "win32":
+            process.nice(psutil.BELOW_NORMAL_PRIORITY_CLASS)
+        else:
+            # Never raise it back: lowering nice needs privileges.
+            process.nice(max(process.nice(), WORKER_NICENESS))
+    except psutil.Error as exc:
+        logger.warning("Could not lower the worker's priority: %s", exc)

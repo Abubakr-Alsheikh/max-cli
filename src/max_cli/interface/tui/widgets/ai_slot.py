@@ -34,6 +34,7 @@ from max_cli.core.engines.ai_providers import (
     SUGGESTED_MODELS,
     Provider,
 )
+from max_cli.interface.tui.widgets.clearable_input import ClearableInput
 from max_cli.interface.tui.workers import show_from_worker
 
 MAIN = "main"
@@ -199,14 +200,14 @@ class AISlot(Vertical):
             with Vertical(classes="slot-key"):
                 yield Label("API KEY", classes="slot-label")
                 with Horizontal(classes="slot-row"):
-                    yield Input(password=True, id=self._part_id("key"))
+                    yield ClearableInput(password=True, id=self._part_id("key"))
                     yield Button("Show", id=self._part_id("reveal"))
             with Vertical(classes="slot-url"):
                 yield Label("URL", classes="slot-label", id=self._part_id("url-label"))
-                yield Input(id=self._part_id("url"))
+                yield ClearableInput(id=self._part_id("url"))
             yield Label("MODEL", classes="slot-label")
             with Horizontal(classes="slot-row"):
-                yield Input(
+                yield ClearableInput(
                     placeholder="Type a model name, or Browse...",
                     id=self._part_id("model"),
                 )
@@ -217,7 +218,7 @@ class AISlot(Vertical):
                     classes="slot-label",
                 )
                 with Horizontal(classes="slot-row"):
-                    yield Input(
+                    yield ClearableInput(
                         placeholder="Empty: no images from this provider",
                         id=self._part_id("image"),
                     )

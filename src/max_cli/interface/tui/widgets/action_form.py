@@ -10,7 +10,9 @@ from pathlib import Path
 from typing import Any, Literal, Optional
 
 from textual import on
+from textual.actions import SkipAction
 from textual.app import ComposeResult
+from textual.binding import Binding
 from textual.containers import Grid, Horizontal, Vertical
 from textual.content import Content
 from textual.message import Message
@@ -28,6 +30,7 @@ from textual.widgets import (
 
 from max_cli.common.activity_log import ActivityLog
 from max_cli.common.exceptions import MaxError
+from max_cli.common.typed_path import typed_path, unquoted
 from max_cli.core.catalog.spec import (
     LIST_SEPARATOR,
     PATH_KINDS,
@@ -38,6 +41,7 @@ from max_cli.core.catalog.spec import (
 )
 from max_cli.core.operations.result import ActionResult
 from max_cli.interface.tui.text import markup
+from max_cli.interface.tui.widgets.clearable_input import ClearableInput
 
 CONFIRM_DANGERS = frozenset({Danger.MOVES, Danger.OVERWRITES, Danger.DELETES})
 DANGER_NOTES = {
@@ -51,7 +55,7 @@ ALWAYS_CONFIRM = frozenset({"files.shred"})
 
 def _field_label(param: Param) -> str:
     label = param.name.replace("_", " ").capitalize()
-    return f"{label} [red]*[/red]" if param.required else label
+    return f"{label} [$error]*[/]" if param.required else label
 
 
 def asks_first(action: Action) -> bool:
@@ -75,6 +79,10 @@ def _initial_text(param: Param) -> str:
     return str(default)
 
 
+# The ids of the batch checkboxes: subfolders too, redo finished files.
+BATCH_BOXES = ("batch-recursive", "batch-redo")
+
+
 class ActionForm(Vertical):
     """One catalog action as a form with Run (and Add to queue) buttons."""
 
@@ -85,6 +93,21 @@ class ActionForm(Vertical):
             super().__init__()
             self.action = action
             self.result = result
+
+    class Submitted(Message):
+        """The form ran or was queued. `values` has no passwords; Ctrl+Y puts
+        them back into the form."""
+
+        def __init__(self, action: Action, values: dict[str, Any]) -> None:
+            super().__init__()
+            self.action = action
+            self.values = values
+
+    BINDINGS = [
+        Binding("ctrl+r", "run_form", "Run"),
+        Binding("ctrl+t", "queue_form", "Queue"),
+        Binding("ctrl+o", "browse", "Browse"),
+    ]
 
     DEFAULT_CSS = """
     ActionForm {
@@ -274,7 +297,7 @@ class ActionForm(Vertical):
             placeholder += (
                 f": a file, several split by {LIST_SEPARATOR}, a folder or *.mp4"
             )
-        text_input = Input(
+        text_input = ClearableInput(
             value=_initial_text(param),
             placeholder=placeholder,
             type=input_type,
@@ -304,7 +327,7 @@ class ActionForm(Vertical):
 
     def set_value(self, name: str, value: Any) -> None:
         """Fill a field from outside, e.g. the Files page passing the selected file."""
-        widget = self.query_one(f"#field-{name}")
+        widget = self.query_one(f"#{name}" if name in BATCH_BOXES else f"#field-{name}")
         if isinstance(widget, Input):
             widget.value = str(value)
         elif isinstance(widget, (Switch, Checkbox)):
@@ -327,11 +350,25 @@ class ActionForm(Vertical):
         if not button_id.startswith("browse-"):
             return
         event.stop()
-        param = self.action.param(button_id[len("browse-") :])
+        self._browse(button_id[len("browse-") :])
+
+    def action_browse(self) -> None:
+        """Browse for the path field you're in; elsewhere the page browses for
+        its own file."""
+        focused = self.screen.focused
+        name = ((focused.id if focused else "") or "").removeprefix("field-")
+        if not any(
+            param.name == name and param.kind in PATH_KINDS for param in self.params
+        ):
+            raise SkipAction()
+        self._browse(name)
+
+    def _browse(self, name: str) -> None:
+        param = self.action.param(name)
         field = self.query_one(f"#field-{param.name}", Input)
         # A list field opens at its last path.
-        typed = field.value.split(LIST_SEPARATOR)[-1].strip()
-        start = Path(typed) if typed else None
+        typed = unquoted(field.value.split(LIST_SEPARATOR)[-1])
+        start = typed_path(typed) if typed else None
 
         def _picked(path: Optional[Path]) -> None:
             if path is None:
@@ -364,10 +401,22 @@ class ActionForm(Vertical):
         event.stop()
         self._submit(queue=True)
 
+    def action_run_form(self) -> None:
+        if not self.query("#form-run"):
+            raise SkipAction()  # part of a page that has its own Run
+        self._submit(queue=False)
+
+    def action_queue_form(self) -> None:
+        if not self.query("#form-run"):
+            raise SkipAction()
+        if not self.query("#form-queue"):
+            self.notify("This action can't be queued. Ctrl+R runs it now.")
+            return
+        self._submit(queue=True)
+
     def batch_options(self) -> tuple[bool, bool]:
         """(subfolders too, redo finished files), off where the form has none."""
-        recursive = self._optional_box("batch-recursive")
-        redo = self._optional_box("batch-redo")
+        recursive, redo = (self._optional_box(box_id) for box_id in BATCH_BOXES)
         return (
             bool(recursive is not None and recursive.value),
             bool(redo is not None and redo.value),
@@ -381,6 +430,8 @@ class ActionForm(Vertical):
         from max_cli.core.catalog.batch import expand_each, is_batch, one_file
         from max_cli.core.catalog.runner import coerce_args
 
+        if self.query_one("#form-run", Button).disabled:
+            return  # a key press while it runs; the buttons are off already
         values = self.values()
         many = is_batch(self.action, values)
         try:
@@ -391,11 +442,11 @@ class ActionForm(Vertical):
                 one_file(self.action, values) if self.action.each_param() else values,
             )
         except MaxError as e:
-            self._set_status(markup("[red]$error[/red]", error=e))
+            self._set_status(markup("[$error]$error[/]", error=e))
             return
         if many and not found.files:
             self._set_status(
-                f"[green]Nothing to do:[/green] all {found.total} files have their "
+                f"[$success]Nothing to do:[/] all {found.total} files have their "
                 "result already. Tick Redo finished files to run them again."
             )
             return
@@ -422,11 +473,17 @@ class ActionForm(Vertical):
         )
 
     def _start(self, values: dict[str, Any], queue: bool) -> None:
+        secrets = {p.name for p in self.params if p.kind == ParamKind.SECRET}
+        shown = {name: value for name, value in values.items() if name not in secrets}
+        for box_id, ticked in zip(BATCH_BOXES, self.batch_options()):
+            if self._optional_box(box_id) is not None:
+                shown[box_id] = ticked
+        self.post_message(self.Submitted(self.action, shown))
         if queue:
             self._enqueue(values)
             return
         self._set_busy(True)
-        self._set_status("[cyan]Running...[/cyan]")
+        self._set_status("[$primary]Running...[/]")
         options = self.batch_options()
         self.run_worker(
             lambda: self._run(values, *options), thread=True, group="action-form"
@@ -438,15 +495,15 @@ class ActionForm(Vertical):
         try:
             tasks, _found = enqueue_each(self.action, values, *self.batch_options())
         except MaxError as e:
-            self._set_status(markup("[red]$error[/red]", error=e))
+            self._set_status(markup("[$error]$error[/]", error=e))
             return
         if len(tasks) == 1:
             self._set_status(
-                f"[green]Queued[/green] (ID: {tasks[0].id}). J shows its progress."
+                f"[$success]Queued[/] (ID: {tasks[0].id}). J shows its progress."
             )
         else:
             self._set_status(
-                f"[green]Queued {len(tasks)} jobs[/green], one per file. J shows them."
+                f"[$success]Queued {len(tasks)} jobs[/], one per file. J shows them."
             )
         self.notify(f"Queued {self.action.group} {self.action.name}")
         from max_cli.interface.tui.widgets.jobs_drawer import JobsDrawer
@@ -472,7 +529,7 @@ class ActionForm(Vertical):
             nonlocal finished
             finished += 1
             self.app.call_from_thread(
-                self._set_status, f"[cyan]Running...[/cyan] {finished} files done"
+                self._set_status, f"[$primary]Running...[/] {finished} files done"
             )
 
         try:
@@ -498,8 +555,8 @@ class ActionForm(Vertical):
         if result is not None:
             self.post_message(self.Finished(self.action, result))
         if ok:
-            self._set_status(markup("[green]Done.[/green] $message", message=message))
+            self._set_status(markup("[$success]Done.[/] $message", message=message))
             self.notify(message)
         else:
-            self._set_status(markup("[red]Failed:[/red] $message", message=message))
+            self._set_status(markup("[$error]Failed:[/] $message", message=message))
             self.notify(message, severity="error")

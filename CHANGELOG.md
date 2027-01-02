@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.2.2 (2026-10-25)
+
+The AI asks before it starts long work, the dashboard stays quick while a batch of videos runs, and you can cancel or pause the whole queue from a terminal.
+
+### New
+
+- **The AI asks before long work.** Before the agent compresses, converts or downloads more than one file, or runs anything on more than 10, it asks you and names the file count and size. Before, it only asked before moving, overwriting or deleting, so "shrink the videos" could queue every video it found. One file still runs straight away. Turn it off with **Ask before long work** in Settings > AI agent (`AGENT_CONFIRM_HEAVY=false`).
+- **Control the queue from a terminal.** `max queue cancel` takes several task IDs, or just their first letters, and `--all` cancels everything after a yes (`--force` skips the question). `max queue pause --all` holds every waiting job and `max queue resume --all` lets them go again; both also take IDs.
+
+### Fixed
+
+- **The dashboard no longer lags while jobs run.** It ran queued jobs inside its own process, so a batch of video compressions took the processor from it and pages barely moved. Queued jobs now run in the background worker at below-normal priority, so the dashboard and your other apps come first. The jobs keep going after you close the dashboard. A long queue also opens faster: Up next shows the first 20 jobs and counts the rest.
+- **Cancelling a running job stops it at once.** Cancelling a video job used to wait for FFmpeg to finish. Max now ends FFmpeg within 2 seconds and deletes the half-written file, so a later batch doesn't skip that video as done. A cancelled job no longer shows as a failure on Home and History.
+- **Pause all and Clear waiting stay quick on a long queue.** They saved the queue once per job; now once for all of them.
+
+### Changed
+
+- **The dashboard starts the background worker instead of running the queue itself.** `max queue status` and the Queue tab show it as the worker, and `max queue cancel --all` or `max queue pause --all` stops its work from any terminal.
+
 ## 1.2.1 (2026-10-19)
 
 FFmpeg installs again on every system, and the Windows installer no longer trips Windows Defender.

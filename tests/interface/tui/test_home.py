@@ -241,17 +241,17 @@ def test_a_page_code_is_its_key_in_two_digits(key, code):
 
 
 def test_a_page_bar_wears_the_colour_home_gives_its_kind():
-    """Video is cyan in BY TYPE, so its bar is cyan in the sidebar too, and
+    """Video is blue in BY TYPE, so its bar is blue in the sidebar too, and
     faded when its page isn't open."""
     from max_cli.interface.tui import home_stats
     from max_cli.interface.tui.widgets.page_icons import DIM, page_bar, page_colour
 
-    cyan = home_stats.look("video").style
+    blue = home_stats.look("video").style
 
-    assert page_colour("video") == cyan
-    assert [str(span.style) for span in page_bar("video").spans] == [cyan]
+    assert page_colour("video") == blue
+    assert [str(span.style) for span in page_bar("video").spans] == [blue]
     assert [str(span.style) for span in page_bar("video", lit=False).spans] == [
-        f"{cyan} {DIM}"
+        f"{blue} {DIM}"
     ]
 
 
@@ -276,7 +276,6 @@ async def test_home_keeps_the_queue_count_while_another_process_holds_it(
     from max_cli.interface.tui.widgets.home_panel import HomePanel
 
     monkeypatch.setattr(task_manager, "STORE_LOCK_TIMEOUT_SECONDS", 1)
-    monkeypatch.setattr(task_manager.TaskManager, "start_worker", lambda self: None)
     task_manager.get_task_manager().add(TaskItem(type=TaskType.CUSTOM))
     app = MaxDashboardApp()
     async with app.run_test(size=(140, 50)) as pilot:

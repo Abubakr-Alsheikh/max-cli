@@ -279,10 +279,10 @@ def _image_preview(target: Path) -> dict[str, Any]:
 
 
 def _pdf_preview(target: Path) -> dict[str, Any]:
-    import fitz
+    import pymupdf
 
     try:
-        with fitz.open(target) as doc:
+        with pymupdf.open(target) as doc:
             metadata = doc.metadata or {}
             return {
                 "pdf": {
@@ -291,7 +291,11 @@ def _pdf_preview(target: Path) -> dict[str, Any]:
                     "author": metadata.get("author") or "N/A",
                 }
             }
-    except (OSError, RuntimeError, ValueError):  # fitz raises RuntimeError subclasses
+    except (
+        OSError,
+        RuntimeError,
+        ValueError,
+    ):  # PyMuPDF raises RuntimeError subclasses
         return {"note": "Could not read PDF info"}
 
 

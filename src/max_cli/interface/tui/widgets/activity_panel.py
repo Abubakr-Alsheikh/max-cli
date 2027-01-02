@@ -17,6 +17,7 @@ from textual.containers import Vertical
 from textual.content import Content
 from textual.widgets import Static, TabbedContent, TabPane
 
+from max_cli.interface.tui.text import HEADER_MARK
 from max_cli.interface.tui.widgets.history_panel import HistoryPanel
 from max_cli.interface.tui.widgets.queue_panel import QueuePanel
 from max_cli.interface.tui.widgets.undo_panel import UndoPanel
@@ -51,7 +52,7 @@ class ActivityPanel(Vertical):
     @staticmethod
     def _brand() -> Content:
         return Content.assemble(
-            ("◢◤ ", "bold $secondary"),
+            HEADER_MARK,
             ("ACTIVITY", "bold $primary"),
             (" // WHAT MAX IS DOING AND DID\n", "bold"),
             (

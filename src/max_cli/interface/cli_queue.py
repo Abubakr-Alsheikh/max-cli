@@ -3,10 +3,13 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from max_cli.common.logger import console
+from max_cli.common.logger import console, log_error
 from max_cli.core.engines.task_queue import TaskStatus, TaskType
 
 app = typer.Typer(help="Manage background task queue")
+
+CANCELLABLE_STATES = (TaskStatus.PENDING, TaskStatus.PAUSED, TaskStatus.RUNNING)
+IDS_LISTED = 5  # a report names the tasks up to this many
 
 
 def _get_engine():
@@ -20,7 +23,7 @@ def _show_worker(manager) -> None:
     if manager.worker_alive():
         console.print(
             "[green]A worker is running the queue[/green] "
-            "[dim](the dashboard or the background worker)[/dim]"
+            "[dim](the background worker or 'max queue process')[/dim]"
         )
     elif manager.get_pending():
         console.print(
@@ -126,17 +129,103 @@ def queue_history(
     console.print(table)
 
 
+def _pick_tasks(
+    manager, task_ids: list[str], every: bool, states: tuple[TaskStatus, ...]
+) -> list[str]:
+    """The ids to act on: every task in `states` for `--all`, else each
+    given id or the start of one ("3fa2" for 3fa2c1d0). Exits 1 on an id
+    that matches no task, or several."""
+    queued = manager.get_all()
+    if every:
+        return [task.id for task in queued if task.status in states]
+    if not task_ids:
+        log_error("Name one or more task IDs (see 'max queue status'), or use --all.")
+        raise typer.Exit(1)
+    picked = []
+    for given in task_ids:
+        matches = [task.id for task in queued if task.id == given] or [
+            task.id for task in queued if task.id.startswith(given)
+        ]
+        if len(matches) != 1:
+            problem = "matches no queued task" if not matches else "matches several"
+            log_error(f"Task {given} {problem}. 'max queue status' lists the IDs.")
+            raise typer.Exit(1)
+        picked.append(matches[0])
+    return picked
+
+
+def _report(
+    done: list[str], asked: list[str], verb: str, past: str, every: bool
+) -> None:
+    if every and not asked:
+        console.print(f"[dim]No task to {verb}.[/dim]")
+        return
+    if done:
+        named = f": {', '.join(done)}" if len(done) <= IDS_LISTED else ""
+        console.print(f"[green]{past} {_count(len(done))}{named}[/green]")
+    skipped = [task_id for task_id in asked if task_id not in done]
+    if skipped:
+        log_error(f"Couldn't {verb} {', '.join(skipped)}: not in a state for it.")
+
+
+def _count(number: int) -> str:
+    return f"{number} task{'s' if number != 1 else ''}"
+
+
 @app.command("cancel")
 @app.command("c", hidden=True)
 def queue_cancel(
-    task_id: str = typer.Argument(..., help="Task ID to cancel"),
+    task_ids: list[str] = typer.Argument(
+        None, help="Task IDs, or their first letters (see 'max queue status')"
+    ),
+    every: bool = typer.Option(
+        False, "--all", "-a", help="Cancel every waiting, paused and running task"
+    ),
+    force: bool = typer.Option(False, "--force", help="Skip confirmation"),
 ) -> None:
-    """Cancel a pending, paused or running task."""
-    if _get_engine().cancel(task_id):
-        console.print(f"[green]Cancelled task {task_id}[/green]")
-    else:
-        console.print(f"[red]Task {task_id} not found or already finished[/red]")
-        raise typer.Exit(1)
+    """Cancel pending, paused or running tasks.
+
+    The background worker stops a running task's FFmpeg within 2 seconds
+    and deletes its unfinished output.
+    """
+    from max_cli.interface.confirm import skip_confirmation
+
+    manager = _get_engine()
+    picked = _pick_tasks(manager, task_ids or [], every, CANCELLABLE_STATES)
+    if every and picked and not skip_confirmation(force):
+        from rich.prompt import Confirm
+
+        if not Confirm.ask(f"Cancel {_count(len(picked))}?"):
+            console.print("[dim]Nothing cancelled.[/dim]")
+            return
+    _report(manager.cancel_tasks(picked), picked, "cancel", "Cancelled", every)
+
+
+@app.command("pause")
+def queue_pause(
+    task_ids: list[str] = typer.Argument(
+        None, help="Task IDs, or their first letters (see 'max queue status')"
+    ),
+    every: bool = typer.Option(False, "--all", "-a", help="Pause every waiting task"),
+) -> None:
+    """Hold waiting tasks back; the running task keeps going."""
+    manager = _get_engine()
+    picked = _pick_tasks(manager, task_ids or [], every, (TaskStatus.PENDING,))
+    _report(manager.pause_tasks(picked), picked, "pause", "Paused", every)
+
+
+@app.command("resume")
+def queue_resume(
+    task_ids: list[str] = typer.Argument(
+        None, help="Task IDs, or their first letters (see 'max queue status')"
+    ),
+    every: bool = typer.Option(False, "--all", "-a", help="Resume every paused task"),
+) -> None:
+    """Put paused tasks back in line."""
+    manager = _get_engine()
+    picked = _pick_tasks(manager, task_ids or [], every, (TaskStatus.PAUSED,))
+    _report(manager.resume_tasks(picked), picked, "resume", "Resumed", every)
+    _show_worker(manager)
 
 
 @app.command("retry")
@@ -220,8 +309,10 @@ def queue_start() -> None:
 @app.command("worker", hidden=True)
 def queue_worker() -> None:
     """The background worker itself: runs the queue until it stays empty."""
+    from max_cli.core.engines.background_worker import lower_priority
     from max_cli.core.engines.task_manager import WORKER_IDLE_EXIT_SECONDS
 
+    lower_priority()
     ran = _get_engine().run_until_idle(idle_seconds=WORKER_IDLE_EXIT_SECONDS)
     if ran is None:
         console.print("Another worker is running the queue.")

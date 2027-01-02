@@ -25,6 +25,8 @@ from textual.timer import Timer
 from textual.widgets import Button, Checkbox, Collapsible, Input, Markdown, Static
 
 from max_cli.interface.tui.messages import OpenPage
+from max_cli.interface.tui.text import HEADER_MARK
+from max_cli.interface.tui.widgets.clearable_input import ClearableInput
 from max_cli.interface.tui.widgets.sidebar import SECTION_KEYS
 
 if TYPE_CHECKING:
@@ -50,11 +52,6 @@ SPINNER_SECONDS = 0.1
 MIN_SHOWN_SECONDS = 0.1
 # Below this width the examples stack in one column.
 TWO_COLUMN_MIN_WIDTH = 70
-DANGER_NOTES = {
-    "moves": "moves or renames files",
-    "overwrites": "overwrites files in place",
-    "deletes": "deletes files",
-}
 # Step kind -> (mark, ToolCard class) for the action cards.
 CARD_STATES = {
     "started": ("", "-running"),
@@ -426,7 +423,7 @@ class AIPanel(Vertical):
         padding: 0 1;
     }
     AIPanel .ai-card:focus-within {
-        border: round $primary;
+        border: round $accent;
     }
     #ai-setup {
         display: none;
@@ -473,7 +470,7 @@ class AIPanel(Vertical):
         margin-top: 1;
         padding: 0 1;
         background: $boost;
-        border-left: thick $secondary;
+        border-left: thick $accent;
     }
     #ai-input-row {
         margin-top: 1;
@@ -544,7 +541,7 @@ class AIPanel(Vertical):
                                 example, id=f"ai-example-{index}", classes="ai-example"
                             )
             with Horizontal(id="ai-input-row"):
-                yield Input(
+                yield ClearableInput(
                     placeholder="Say what you want done, e.g. compress the videos here",
                     id="ai-input",
                 )
@@ -560,7 +557,7 @@ class AIPanel(Vertical):
     @staticmethod
     def _brand() -> Content:
         return Content.assemble(
-            ("◢◤ ", "bold $secondary"),
+            HEADER_MARK,
             ("AI", "bold $primary"),
             (" // ASK MAX TO DO IT\n", "bold"),
             (
@@ -667,7 +664,7 @@ class AIPanel(Vertical):
         log = self._log()
         log.mount(
             Static(
-                Content.assemble(("You\n", "bold $secondary"), request),
+                Content.assemble(("You\n", "bold $accent"), request),
                 classes="ai-you",
             )
         )
@@ -743,10 +740,20 @@ class AIPanel(Vertical):
     def _on_stop(self, event: Button.Pressed) -> None:
         """Stop the request after its current step."""
         event.stop()
-        if self._agent is not None and self._busy:
-            self._agent.stop()
-            event.button.disabled = True
-            event.button.label = "Stopping"
+        self.stop_request()
+
+    def stop_request(self) -> bool:
+        """Stop the running request. False when there is none."""
+        if self._agent is None or not self._busy:
+            return False
+        self._agent.stop()
+        button = self.query_one("#ai-stop", Button)
+        button.disabled = True
+        button.label = "Stopping"
+        return True
+
+    def focus_input(self) -> None:
+        self.query_one("#ai-input", Input).focus()
 
     @on(Button.Pressed, "#ai-notes")
     def _on_notes(self, event: Button.Pressed) -> None:
@@ -831,7 +838,7 @@ class AIPanel(Vertical):
             # worker thread fails, as that thread has no event loop.
             self.app.push_screen(ConfirmDialog(question), done)
 
-        note = DANGER_NOTES.get(call.action.danger.value, "changes files")
+        note = call.note()
         question = f"Max wants to run: {call.describe()}\nIt {note}. Go ahead?"
         self.app.call_from_thread(ask)
         while not answered.wait(CONFIRM_POLL_SECONDS):

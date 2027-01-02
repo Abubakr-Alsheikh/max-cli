@@ -3,6 +3,7 @@
 from max_cli.common import file_kinds
 from max_cli.core.catalog.spec import (
     CLI_ONLY,
+    WITH_WEB,
     Action,
     Danger,
     Group,
@@ -23,6 +24,7 @@ from max_cli.core.presets import (
     SILENCE_PADDING_SECONDS,
     SILENCE_THRESHOLD_DB,
     VIDEO_CRF_BY_LEVEL,
+    VIDEO_FORMATS,
     VIDEO_TO_AUDIO_BITRATES,
 )
 
@@ -58,6 +60,7 @@ GROUP = Group(
     actions=(
         Action(
             group="video",
+            surfaces=WITH_WEB,
             name="compress",
             guide=(
                 "Use for: making videos smaller to share, upload or save space, "
@@ -100,6 +103,7 @@ GROUP = Group(
         ),
         Action(
             group="video",
+            surfaces=WITH_WEB,
             name="convert",
             guide=(
                 "Use for: changing a video's container (mkv, mov or avi to mp4) so "
@@ -113,9 +117,10 @@ GROUP = Group(
                 _each_target((file_kinds.VIDEO,), "Input video file."),
                 Param(
                     "format",
-                    ParamKind.TEXT,
-                    "Target format (mp4, mkv, avi).",
+                    ParamKind.CHOICE,
+                    "Target format, such as mp4, mkv, mov or webm.",
                     default="mp4",
+                    choices=VIDEO_FORMATS,
                     cli=("--format", "-f"),
                 ),
             ),
@@ -124,6 +129,7 @@ GROUP = Group(
         ),
         Action(
             group="video",
+            surfaces=WITH_WEB,
             name="to-audio",
             guide=(
                 "Use for: saving the sound of a video as an audio file (a talk, a "
@@ -158,6 +164,7 @@ GROUP = Group(
         ),
         Action(
             group="video",
+            surfaces=WITH_WEB,
             name="gif",
             guide=(
                 "Use for: a short looping clip to share in a chat or a document. "
@@ -177,6 +184,8 @@ GROUP = Group(
                     default=480,
                     cli=("--width",),
                     advanced=True,
+                    minimum=16,
+                    maximum=1920,
                 ),
                 Param(
                     "fps",
@@ -185,6 +194,8 @@ GROUP = Group(
                     default=15,
                     cli=("--fps",),
                     advanced=True,
+                    minimum=1,
+                    maximum=50,
                 ),
             ),
             output_name="{stem}.gif",
@@ -192,6 +203,7 @@ GROUP = Group(
         ),
         Action(
             group="video",
+            surfaces=WITH_WEB,
             name="cut",
             guide=(
                 "Use for: keeping one part of a video or audio file (trim the start "
@@ -231,6 +243,7 @@ GROUP = Group(
         ),
         Action(
             group="video",
+            surfaces=WITH_WEB,
             name="cut-silence",
             guide=(
                 "Use for: removing the pauses from a talk, lecture, tutorial, "
@@ -254,6 +267,8 @@ GROUP = Group(
                     "Quieter than this many dB counts as silence, e.g. -30 or -40.",
                     default=SILENCE_THRESHOLD_DB,
                     cli=("--threshold", "-t"),
+                    minimum=-90,
+                    maximum=0,
                 ),
                 Param(
                     "min_silence",
@@ -261,6 +276,8 @@ GROUP = Group(
                     "Shortest pause to cut, in seconds.",
                     default=SILENCE_MIN_SECONDS,
                     cli=("--min-silence", "-m"),
+                    minimum=0,
+                    maximum=60,
                 ),
                 Param(
                     "padding",
@@ -269,6 +286,8 @@ GROUP = Group(
                     default=SILENCE_PADDING_SECONDS,
                     cli=("--padding", "-p"),
                     advanced=True,
+                    minimum=0,
+                    maximum=10,
                 ),
                 _output(),
             ),
@@ -277,6 +296,7 @@ GROUP = Group(
         ),
         Action(
             group="video",
+            surfaces=WITH_WEB,
             name="snap",
             guide=(
                 "Use for: a still picture from a video, such as a thumbnail. How: "
@@ -299,6 +319,7 @@ GROUP = Group(
         ),
         Action(
             group="video",
+            surfaces=WITH_WEB,
             name="louder",
             guide=(
                 "Use for: one quiet file that needs a fixed boost. Not for: making "
@@ -317,6 +338,8 @@ GROUP = Group(
                     "Decibels to add, e.g. 5 or 10.",
                     default=5.0,
                     cli=("--db",),
+                    minimum=-60,
+                    maximum=60,
                 ),
                 _output(),
             ),
@@ -325,6 +348,7 @@ GROUP = Group(
         ),
         Action(
             group="video",
+            surfaces=WITH_WEB,
             name="mute",
             guide=(
                 "Use for: removing all sound from a video. Not for: removing only "
@@ -366,6 +390,7 @@ GROUP = Group(
         ),
         Action(
             group="video",
+            surfaces=WITH_WEB,
             name="brightness",
             guide=(
                 "Use for: footage that is too dark, too bright or flat. Not for: a "
@@ -382,6 +407,8 @@ GROUP = Group(
                     "0.0 to 2.0; 1.0 is unchanged.",
                     default=1.0,
                     cli=("--brightness", "-b"),
+                    minimum=0,
+                    maximum=2,
                 ),
                 Param(
                     "contrast",
@@ -389,6 +416,8 @@ GROUP = Group(
                     "0.0 to 2.0; 1.0 is unchanged.",
                     default=1.0,
                     cli=("--contrast", "-c"),
+                    minimum=0,
+                    maximum=2,
                 ),
                 _output(),
             ),
@@ -397,6 +426,7 @@ GROUP = Group(
         ),
         Action(
             group="video",
+            surfaces=WITH_WEB,
             name="color",
             guide=(
                 "Use for: giving a video a look: vivid, vintage, noir (black and "
@@ -422,6 +452,7 @@ GROUP = Group(
         ),
         Action(
             group="video",
+            surfaces=WITH_WEB,
             name="stabilize",
             guide=(
                 "Use for: shaky handheld footage. It is slow on long videos and "
@@ -435,6 +466,7 @@ GROUP = Group(
         ),
         Action(
             group="video",
+            surfaces=WITH_WEB,
             name="normalize",
             guide=(
                 "Use for: making one or several files equally loud, such as podcast "
@@ -454,6 +486,8 @@ GROUP = Group(
                     "Target loudness in LUFS.",
                     default=-20.0,
                     cli=("--level", "-l"),
+                    minimum=-70,
+                    maximum=-5,
                 ),
                 _output(),
             ),
@@ -462,6 +496,7 @@ GROUP = Group(
         ),
         Action(
             group="video",
+            surfaces=WITH_WEB,
             name="denoise",
             guide=(
                 "Use for: background noise in the sound of a video. Not for: audio "
@@ -499,6 +534,7 @@ GROUP = Group(
         ),
         Action(
             group="video",
+            surfaces=WITH_WEB,
             name="audio-convert",
             guide=(
                 "Use for: changing an audio file's format (m4a, wav or flac to mp3, "

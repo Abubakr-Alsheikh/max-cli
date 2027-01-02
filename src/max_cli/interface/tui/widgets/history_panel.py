@@ -16,6 +16,7 @@ from textual.widgets import Button, Checkbox, DataTable, Input, Select, Static
 from max_cli.common.activity_log import ActivityEntry, ActivityLog
 from max_cli.interface.tui.tables import Row, show_rows
 from max_cli.interface.tui.text import relative_time
+from max_cli.interface.tui.widgets.clearable_input import ClearableInput
 
 HISTORY_PAGE_ROWS = 10
 HISTORY_LIMIT = 500
@@ -122,7 +123,9 @@ class HistoryPanel(Vertical):
     def compose(self) -> ComposeResult:
         with Horizontal(id="history-bar"):
             yield Select(KINDS, value="all", allow_blank=False, id="history-kind")
-            yield Input(placeholder="Search what, file or message", id="history-search")
+            yield ClearableInput(
+                placeholder="Search what, file or message", id="history-search"
+            )
             yield Checkbox("Failed only", id="history-failed")
             yield Button("< Prev", id="history-prev")
             yield Static("", id="history-page")

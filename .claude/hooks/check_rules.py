@@ -27,6 +27,7 @@ from pathlib import Path
 HEAVY_PACKAGES = {
     "PIL",
     "fitz",
+    "pymupdf",
     "yt_dlp",
     "openai",
     "mutagen",
@@ -39,7 +40,7 @@ ENGINE_CLASS_SUFFIXES = ("Engine", "Manager")
 FFMPEG_BINARIES = {"ffmpeg", "ffprobe"}
 TEXT_IO_METHODS = {"read_text", "write_text"}
 # Receivers whose .open() is not a text file open (PDFs, images, archives, URLs).
-NON_TEXT_OPENERS = {"fitz", "Image", "PIL.Image", "zipfile", "tarfile", "webbrowser"}
+NON_TEXT_OPENERS = {"fitz", "pymupdf", "Image", "PIL.Image", "zipfile", "tarfile", "webbrowser"}
 SILENT_BODY_TYPES = (ast.Pass, ast.Continue)
 TYPE_IGNORE_BARE = re.compile(r"#\s*type:\s*ignore(\[[^\]]*\])?\s*$")
 REPORT_LIMIT = 25

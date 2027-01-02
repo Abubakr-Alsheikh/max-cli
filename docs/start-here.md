@@ -204,6 +204,9 @@ Use **Windows Terminal** on Windows (it comes with Windows 11; get it from the M
 **A YouTube download fails with "HTTP 403".**
 YouTube blocked the request. On the Download page, press **Install fix** in the TOOLS card, or run `max grab pot-setup`.
 
+**A YouTube link fails with "confirm you're not a bot".**
+YouTube distrusts the address you connect from, which happens often on a VPN. Turn the VPN off or switch to another server, then try again.
+
 **FFmpeg didn't install.**
 Run `max config setup-ffmpeg` again: Max tries winget first, then several download sites. Or install it yourself with `winget install Gyan.FFmpeg` (Windows) or `brew install ffmpeg` (Mac), then open a new terminal.
 

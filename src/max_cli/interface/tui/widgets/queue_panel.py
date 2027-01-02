@@ -1,9 +1,11 @@
-"""The Activity page's Queue tab: the work the dashboard runs, one task at a time.
+"""The Activity page's Queue tab: queued work, run one task at a time by the
+background worker (which the dashboard starts).
 
 - Tiles count what's running and waiting, and what finished or failed today.
 - NOW RUNNING shows the running task with its progress, speed and time left.
-- UP NEXT lists the waiting tasks in order, each with Pause or Resume and
-  Cancel, plus Pause all, Resume all and Clear waiting.
+- UP NEXT lists the first WAITING_SHOWN waiting tasks in order, each with
+  Pause or Resume and Cancel, plus Pause all, Resume all and Clear waiting
+  for all of them.
 - FINISHED shows the last few tasks with Retry, Run again or Open folder.
 
 The app refreshes this page every 2 seconds while it shows. Rows update in
@@ -26,10 +28,13 @@ from max_cli.common.utils import format_size
 from max_cli.core.engines.task_manager import get_task_manager
 from max_cli.core.engines.task_queue import TaskItem, TaskStatus, TaskType
 from max_cli.interface.tui.messages import OpenPage
-from max_cli.interface.tui.text import relative_time
+from max_cli.interface.tui.text import HEADER_MARK, relative_time
 from max_cli.interface.tui.widgets.charts import Meter
 
 FINISHED_SHOWN = 8
+# Rows in UP NEXT: an agent can queue 500 files, and a row per task made the
+# page take seconds to open. The card's title counts them all.
+WAITING_SHOWN = 20
 SEPARATOR = "  ·  "
 WAITING_STATES = (TaskStatus.PENDING, TaskStatus.PAUSED)
 # The buttons each state offers: (label, what it does).
@@ -200,7 +205,7 @@ class TaskRow(Vertical):
         text-style: bold;
     }
     TaskRow Button.row-action:hover {
-        background: $primary 30%;
+        background: $secondary 20%;
     }
     TaskRow Button.-cancel {
         color: $error;
@@ -351,7 +356,7 @@ class QueuePanel(Vertical):
         margin-bottom: 1;
     }
     QueuePanel .queue-card:focus-within {
-        border: round $primary;
+        border: round $accent;
     }
     #queue-tiles {
         height: auto;
@@ -427,6 +432,7 @@ class QueuePanel(Vertical):
             )
         with Vertical(id="queue-next", classes="queue-card"):
             yield Vertical(id="queue-waiting", classes="queue-list")
+            yield Static("", id="queue-waiting-more", classes="queue-empty")
             yield Static(
                 'Nothing waiting. "Queue for later" on the Download page and '
                 '"Add to queue" on a Tools form put work here.',
@@ -450,13 +456,12 @@ class QueuePanel(Vertical):
     @staticmethod
     def _brand() -> Content:
         return Content.assemble(
-            ("◢◤ ", "bold $secondary"),
+            HEADER_MARK,
             ("QUEUE", "bold $primary"),
             (" // TASK CONTROL\n", "bold"),
             (
                 # Short enough for 100 columns beside the queue light.
-                "One task at a time while the dashboard is open"
-                "  ·  J shows it anywhere",
+                "One task at a time, in the background  ·  J shows it anywhere",
                 "$text-muted",
             ),
         )
@@ -486,7 +491,15 @@ class QueuePanel(Vertical):
             self._show_worker(manager.worker_alive())
             self._show_tiles(running, waiting, today)
             self._sync("#queue-running", running)
-            self._sync("#queue-waiting", waiting)
+            self._sync("#queue-waiting", waiting[:WAITING_SHOWN])
+            hidden = len(waiting) - WAITING_SHOWN
+            more = self.query_one("#queue-waiting-more", Static)
+            more.display = hidden > 0
+            if hidden > 0:
+                more.update(
+                    f"+ {hidden} more waiting. Pause all and Clear waiting act "
+                    "on them too; 'max queue status' lists every one."
+                )
             self._sync("#queue-finished", finished)
             self.query_one("#queue-next").border_title = (
                 f"UP NEXT ({len(waiting)})" if waiting else "UP NEXT"
@@ -590,15 +603,13 @@ class QueuePanel(Vertical):
     @on(Button.Pressed, "#btn-pause-all")
     def _on_pause_all(self) -> None:
         manager = get_task_manager()
-        for task in manager.get_all(status=TaskStatus.PENDING):
-            manager.pause(task.id)
+        manager.pause_tasks(task.id for task in manager.get_all(TaskStatus.PENDING))
         self.refresh_data()
 
     @on(Button.Pressed, "#btn-resume-all")
     def _on_resume_all(self) -> None:
         manager = get_task_manager()
-        for task in manager.get_all(status=TaskStatus.PAUSED):
-            manager.resume(task.id)
+        manager.resume_tasks(task.id for task in manager.get_all(TaskStatus.PAUSED))
         self.refresh_data()
 
     @on(Button.Pressed, "#btn-clear-waiting")

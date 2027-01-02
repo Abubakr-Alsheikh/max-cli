@@ -5,8 +5,14 @@ import logging
 import re
 import shutil
 import subprocess
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
+
+from max_cli.common.work_progress import current_listener
+from max_cli.core.engines.ffmpeg_progress import follow
 
 if TYPE_CHECKING:
     from max_cli.common.ffmpeg_resolver import ConfirmDownload, DownloadProgress
@@ -17,6 +23,11 @@ FFPROBE_TIMEOUT_SECONDS = 15
 VERSION_PATTERN = re.compile(r"ffmpeg version n?(\d+)\.")
 # The first FFmpeg that reads an option's value from a file as -/option.
 FILE_OPTION_SINCE = 7
+# File times can lag the clock by a timer tick (about 16 ms on Windows) or
+# more on FAT; an output this much older than the run still counts as its own.
+PARTIAL_SLACK_SECONDS = 2
+# What _run's RuntimeError starts with; FFmpeg's own message follows.
+FFMPEG_ERROR_PREFIX = "FFmpeg Error:"
 
 
 class FFmpegEngine:
@@ -58,13 +69,71 @@ class FFmpegEngine:
             "Install it via: 'brew install ffmpeg', 'sudo apt install ffmpeg', or Download from ffmpeg.org"
         )
 
-    def _run(self, cmd: list[str]):
-        """Runs the subprocess command."""
+    def _run(
+        self,
+        cmd: list[str],
+        folder: Optional[Path] = None,
+        *,
+        part: tuple[int, int] = (1, 1),
+        seconds: Optional[float] = None,
+        joins: Optional[list[Path]] = None,
+    ) -> None:
+        """Run an FFmpeg command whose last word is the output file.
+
+        A failed run (an error, or a cancelled queue task whose FFmpeg the
+        worker ended) removes the half-written output: batches skip a file
+        whose result exists, so a broken one would pass for finished work.
+
+        `folder` is where FFmpeg runs, for filters that read or write a file:
+        a plain name there needs none of the escaping a path in a filter does.
+        The command's other paths must be absolute then.
+
+        The rest is for the percentage: `part` (1, 2) is the first of two
+        runs, `seconds` the result's length when it isn't the input's, and
+        `joins` the files behind a list FFmpeg reads.
+        """
+        _refuse_own_input(cmd)
+        started = time.time()
         try:
-            subprocess.run(cmd, check=True, capture_output=True)
+            with self._following(cmd, part, seconds, joins) as options:
+                subprocess.run(
+                    [cmd[0], *options, *cmd[1:]],
+                    check=True,
+                    capture_output=True,
+                    cwd=folder,
+                )
         except subprocess.CalledProcessError as e:
-            error_msg = e.stderr.decode().strip()
-            raise RuntimeError(f"FFmpeg Error: {error_msg}") from e
+            _remove_partial(cmd[-1], started)
+            error_msg = (e.stderr or b"").decode(errors="replace").strip()
+            raise RuntimeError(f"{FFMPEG_ERROR_PREFIX} {error_msg}") from e
+
+    @contextmanager
+    def _following(
+        self,
+        cmd: list[str],
+        part: tuple[int, int],
+        seconds: Optional[float],
+        joins: Optional[list[Path]],
+    ) -> Iterator[list[str]]:
+        """Options that make FFmpeg say how far it is, when someone listens
+        and the result's length is known."""
+        listener = current_listener()
+        if listener is None:
+            yield []
+            return
+        if seconds is None:
+            seconds = self._length_of(joins or _inputs(cmd))
+        if not seconds:
+            yield []
+            return
+        with follow(listener, seconds, part) as options:
+            yield options
+
+    def _length_of(self, paths: list[Path]) -> float:
+        """The files' lengths together; 0 when one is unknown."""
+        lengths = [self._get_duration(path) for path in paths if path.is_file()]
+        known = [length for length in lengths if length]
+        return sum(known) if len(known) == len(paths) else 0.0
 
     def _major_version(self) -> Optional[int]:
         """FFmpeg's major version ("ffmpeg version 7.0.2" is 7); None for a
@@ -169,3 +238,34 @@ class FFmpegEngine:
         except ValueError:
             logger.warning("ffprobe returned no numeric duration for %s", input_path)
             return None
+
+
+def _inputs(cmd: list[str]) -> list[Path]:
+    return [Path(value) for option, value in zip(cmd, cmd[1:-1]) if option == "-i"]
+
+
+def _refuse_own_input(cmd: list[str]) -> None:
+    """Refuse to write over a file the command reads. FFmpeg refuses too, but
+    _remove_partial then took a file saved a moment ago for its half-written
+    output, and deleted the original."""
+    output = Path(cmd[-1]).absolute()
+    for source in _inputs(cmd):
+        if source.absolute() == output:
+            raise RuntimeError(
+                f"{FFMPEG_ERROR_PREFIX} {output.name} would replace itself."
+                " Choose another format or output name."
+            )
+
+
+def _remove_partial(target: str, started: float) -> None:
+    """Delete `target` when this run wrote it (changed since `started`).
+    An older file is the user's or an earlier run's: FFmpeg failed before
+    opening it, so it stays."""
+    if not target or target.startswith("-"):
+        return  # "-" is a pipe; an option means the command named no output
+    path = Path(target)
+    try:
+        if path.is_file() and path.stat().st_mtime >= started - PARTIAL_SLACK_SECONDS:
+            path.unlink()
+    except OSError as exc:
+        logger.warning("Could not remove the unfinished %s: %s", path, exc)

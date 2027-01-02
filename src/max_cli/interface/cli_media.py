@@ -23,6 +23,7 @@ from max_cli.core.presets import (
     SILENCE_MIN_SECONDS,
     SILENCE_PADDING_SECONDS,
     SILENCE_THRESHOLD_DB,
+    VIDEO_FORMATS,
 )
 from max_cli.interface.batch_cli import (
     QUEUE_OPTION,
@@ -145,7 +146,7 @@ def convert_format(
         ..., help="Input video file. Or several files, a folder, or a pattern."
     ),
     format: str = typer.Option(
-        "mp4", "--format", "-f", help="Target format (mp4, mkv, avi)."
+        "mp4", "--format", "-f", help=f"Target format: {', '.join(VIDEO_FORMATS)}."
     ),
     recursive: bool = RECURSIVE_OPTION,
     redo: bool = REDO_OPTION,
@@ -154,6 +155,7 @@ def convert_format(
     """
     Convert video containers (e.g., MKV -> MP4).
     """
+    format = format.lower().lstrip(".")
     if run_batch(
         "video.convert",
         {"target": target, "format": format},

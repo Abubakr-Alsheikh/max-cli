@@ -139,3 +139,98 @@ class TestPDFEngine:
         result = engine.extract_assets(dummy_pdf, output_dir)
 
         assert isinstance(result, int)
+
+
+def _pdf(path, draw):
+    import pymupdf
+
+    with pymupdf.open() as doc:
+        draw(doc.new_page())
+        doc.save(path)
+    return path
+
+
+def _text_field(page):
+    import pymupdf
+
+    widget = pymupdf.Widget()
+    widget.field_name, widget.field_value = "name", "Ann"
+    widget.field_type = pymupdf.PDF_WIDGET_TYPE_TEXT
+    widget.rect = pymupdf.Rect(50, 50, 250, 80)
+    page.add_widget(widget)
+
+
+def test_flatten_turns_fields_into_content(tmp_path):
+    import pymupdf
+
+    form = _pdf(tmp_path / "form.pdf", _text_field)
+    PDFEngine().flatten_form(form, tmp_path / "flat.pdf")
+    with pymupdf.open(tmp_path / "flat.pdf") as doc:
+        assert not list(doc[0].widgets())
+        assert "Ann" in doc[0].get_text()
+
+
+def test_fill_names_a_field_the_form_lacks(tmp_path):
+    form = _pdf(tmp_path / "form.pdf", _text_field)
+    with pytest.raises(ValueError, match="no field nmae"):
+        PDFEngine().fill_form(form, tmp_path / "out.pdf", {"nmae": "Bob"})
+    assert not (tmp_path / "out.pdf").exists()
+
+
+def test_compare_sees_two_different_scans(tmp_path):
+    red, blue = (
+        _pdf(
+            tmp_path / f"{name}.pdf",
+            lambda page, fill=fill: page.draw_rect(page.rect, fill=fill),
+        )
+        for name, fill in (("red", (1, 0, 0)), ("blue", (0, 0, 1)))
+    )
+    result = PDFEngine().compare_pdfs(red, blue)
+    assert not result["pages_equal"]
+    assert result["differences"] == ["Page 1: Looks different"]
+    assert PDFEngine().compare_pdfs(red, red)["differences"] == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["DRAFT", "CONFIDENTIAL", "X" * 40, "DO NOT COPY THIS PAGE", "\u0633\u0631\u064a"],
+)
+def test_a_stamp_fits_the_page(tmp_path, text):
+    import pymupdf
+
+    page_pdf = _pdf(tmp_path / "a.pdf", lambda page: None)
+    PDFEngine().watermark_pdf(page_pdf, tmp_path / "b.pdf", text=text)
+    with pymupdf.open(tmp_path / "b.pdf") as doc:
+        pix = doc[0].get_pixmap()
+        rows = [
+            y
+            for y in range(pix.height)
+            if pix.samples[y * pix.stride : (y + 1) * pix.stride].strip(b"\xff")
+        ]
+        marks = [
+            x
+            for y in rows
+            for x in range(pix.width)
+            if pix.pixel(x, y) != (255, 255, 255)
+        ]
+    assert abs((rows[0] + rows[-1]) / 2 - pix.height / 2) < 25
+    assert min(marks) > 20 and max(marks) < pix.width - 20
+    assert abs((min(marks) + max(marks)) / 2 - pix.width / 2) < 10
+
+
+def test_an_image_on_every_page_is_ripped_once(tmp_path, dummy_image):
+    """A logo in the header came out once per page."""
+    import pymupdf
+
+    source = tmp_path / "report.pdf"
+    with pymupdf.open() as doc:
+        logo = 0
+        for _ in range(3):
+            page = doc.new_page()
+            logo = page.insert_image((0, 0, 50, 50), filename=dummy_image, xref=logo)
+        doc.save(source)
+    folder = tmp_path / "images"
+    folder.mkdir()
+
+    assert PDFEngine().extract_assets(source, folder) == 1
+    assert [path.stem for path in folder.iterdir()] == ["page1_img1"]

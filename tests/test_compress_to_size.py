@@ -10,7 +10,7 @@ import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-import fitz
+import pymupdf
 import pytest
 from PIL import Image
 
@@ -241,7 +241,7 @@ class TestImagesToSize:
 
 
 def _scanned_pdf(path: Path, pages: int = 2) -> Path:
-    doc = fitz.open()
+    doc = pymupdf.open()
     for _ in range(pages):
         page = doc.new_page()
         buffer = io.BytesIO()
@@ -261,7 +261,7 @@ class TestPdfToSize:
         (row,) = result.details["files"]
         assert row["how"] == "optimized"
         assert row["fits"] is True
-        with fitz.open(result.output_files[0]) as doc:
+        with pymupdf.open(result.output_files[0]) as doc:
             assert doc.page_count == 2
 
     def test_lowers_the_resolution_until_it_fits(self, tmp_path):

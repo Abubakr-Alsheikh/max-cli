@@ -128,7 +128,7 @@ Print a text watermark across the center of every page.
 max pdf stamp TARGET [TEXT] [-o OUTPUT]
 ```
 
-`TEXT` defaults to `DRAFT`. Without `-o`, Max writes `<name>_stamped.pdf`. `stamp` takes one PDF at a time.
+`TEXT` defaults to `DRAFT`. It goes over the middle of each page, wraps when it's long, and can be in any script, Arabic and Chinese included. Without `-o`, Max writes `<name>_stamped.pdf`. `stamp` takes one PDF at a time.
 
 **Options:**
 
@@ -150,7 +150,7 @@ max pdf lock TARGET... --password PASSWORD [-o OUTPUT] [--recursive] [--redo]
 
 **Options:**
 
-- `--password`, `-p` - Password (required)
+- `--password`, `-p` - Password, up to 40 characters (required)
 - `-o` - Output file (default: `<name>_locked.pdf`; one PDF only)
 - `--recursive` - With a folder or pattern, look in subfolders too
 - `--redo` - With a folder or pattern, also lock PDFs that have a `_locked.pdf` already

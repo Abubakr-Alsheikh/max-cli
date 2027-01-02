@@ -42,6 +42,10 @@ python -m max_cli            # Max, started by python.exe instead of max.exe
 
 pip makes a `max.exe` launcher too; if your antivirus stops that one, `python -m max_cli` still works.
 
+## The page `max serve` opens
+
+`max serve` runs a small web server while you use it. It listens on this computer only (`127.0.0.1`), so nobody on your network can reach it. With `--lan` it listens on your home network too, over plain HTTP: use that only on a network you trust. The link holds a code that works once, and the server refuses requests that other websites send. Max works on copies in `~/.max_cli/web/` and deletes them when you stop it. See [Serve](commands/serve.md#who-can-use-it).
+
 ## Check Max yourself
 
 ```bash

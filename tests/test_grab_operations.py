@@ -342,6 +342,22 @@ class TestTokenHelperTimeout:
         assert info["title"] == "Trailer"
         assert ydl.extract_info.call_count == 2
 
+    def test_the_download_goes_on_without_a_helper_that_timed_out(self, tmp_path):
+        seen = []
+
+        def run(opts):
+            seen.append(opts.get("extractor_args"))
+            if len(seen) == 1:
+                raise self.TIMEOUT
+
+        with patch("yt_dlp.YoutubeDL", side_effect=_fake_ydl([], run)):
+            NetworkEngine().download_media(VIDEO_URL, tmp_path, player_client="web")
+
+        assert seen[-1] == {
+            "youtube": {"player_client": ["web"], "fetch_pot": ["never"]}
+        }
+        assert len(seen) == 2
+
     def test_probe_gives_a_readable_error_after_two_timeouts(self):
         ydl = MagicMock()
         ydl.__enter__.return_value = ydl
@@ -359,6 +375,61 @@ class TestTokenHelperTimeout:
         with patch("yt_dlp.YoutubeDL", side_effect=_fake_ydl([], run)):
             with pytest.raises(RuntimeError, match="token helper"):
                 NetworkEngine().download_media(VIDEO_URL, tmp_path)
+
+
+COOKIE_ADVICE = (
+    "Use --cookies-from-browser or --cookies for the authentication. See  "
+    "https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  "
+    "for how to manually pass cookies"
+)
+# As yt-dlp raises it when it thinks stderr is a colour terminal.
+RED_ERROR = "\x1b[0;31mERROR:\x1b[0m [youtube] abc123: "
+
+
+class TestReadableErrors:
+    def _probe_error(self, message: str) -> str:
+        ydl = MagicMock()
+        ydl.__enter__.return_value = ydl
+        ydl.extract_info.side_effect = yt_dlp.utils.DownloadError(message)
+        with patch("yt_dlp.YoutubeDL", return_value=ydl) as youtube_dl:
+            with pytest.raises(RuntimeError) as error:
+                NetworkEngine().probe_info(VIDEO_URL)
+        assert youtube_dl.call_args.args[0]["color"] == "never"
+        return str(error.value)
+
+    def _download_error(self, message: str, folder: Path) -> str:
+        def run(opts):
+            assert opts["color"] == "never"
+            raise yt_dlp.utils.DownloadError(message)
+
+        with patch("yt_dlp.YoutubeDL", side_effect=_fake_ydl([], run)):
+            with pytest.raises(RuntimeError) as error:
+                NetworkEngine().download_media(VIDEO_URL, folder)
+        return str(error.value)
+
+    @pytest.mark.parametrize("apostrophe", ["'", "\u2019"])
+    def test_the_bot_check_names_the_vpn_not_yt_dlp_options(self, tmp_path, apostrophe):
+        message = (
+            f"{RED_ERROR}Sign in to confirm you{apostrophe}re not a bot. "
+            f"{COOKIE_ADVICE}"
+        )
+        for shown in (
+            self._probe_error(message),
+            self._download_error(message, tmp_path),
+        ):
+            assert "VPN" in shown
+            assert "\x1b" not in shown
+            assert "--cookies" not in shown
+
+    def test_other_errors_keep_their_reason_only(self, tmp_path):
+        message = f"{RED_ERROR}Private video. {COOKIE_ADVICE}"
+
+        assert self._probe_error(message) == (
+            "Couldn't read the link: [youtube] abc123: Private video."
+        )
+        assert self._download_error(message, tmp_path) == (
+            "Download failed: [youtube] abc123: Private video."
+        )
 
 
 RICH_INFO = {

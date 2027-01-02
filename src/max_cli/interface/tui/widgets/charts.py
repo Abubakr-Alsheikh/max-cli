@@ -72,7 +72,7 @@ class BarChart(Widget):
                 if bar.value and filled == 0:
                     filled = 1  # a small non-zero day stays visible
                 part = min(8, max(0, filled - floor))
-                style = "bold $secondary" if bar.highlight else "$primary"
+                style = "bold $accent" if bar.highlight else "$primary"
                 if part == 0 and row == rows - 1:
                     cells.append((BASELINE * bar_width + " ", "$boost"))
                 else:
@@ -83,7 +83,7 @@ class BarChart(Widget):
             *(
                 (
                     bar.label[:slot].center(slot),
-                    "bold $secondary" if bar.highlight else "dim",
+                    "bold $accent" if bar.highlight else "dim",
                 )
                 for bar in bars
             ),
@@ -162,7 +162,7 @@ class StackChart(Widget):
                 *(
                     (
                         stack.label[:slot].center(slot),
-                        "bold $secondary" if stack.highlight else "dim",
+                        "bold $accent" if stack.highlight else "dim",
                     )
                     for stack in stacks
                 ),

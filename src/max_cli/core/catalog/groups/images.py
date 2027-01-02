@@ -2,10 +2,21 @@
 
 from pathlib import Path
 
-from max_cli.core.catalog.spec import Action, Group, Param, ParamKind, Setting
+from max_cli.common import file_kinds
+from max_cli.core.catalog.spec import (
+    WITH_WEB,
+    Action,
+    Group,
+    Param,
+    ParamKind,
+    Setting,
+)
 from max_cli.core.presets import IMAGE_FORMATS, STRIP_IMAGE_METADATA
 
 OPS = "max_cli.core.operations.images"
+# The largest side and scale the web page takes: more fills the memory.
+MAX_SIDE_PX = 20000
+MAX_SCALE_PERCENT = 1000
 
 
 def _target() -> Param:
@@ -15,6 +26,7 @@ def _target() -> Param:
         "An image, or a folder of images. A folder's results go to"
         " <folder>_optimized next to it.",
         default=Path("."),
+        kinds=(file_kinds.IMAGE,),
     )
 
 
@@ -35,6 +47,7 @@ GROUP = Group(
     actions=(
         Action(
             group="images",
+            surfaces=WITH_WEB,
             name="compress",
             guide=(
                 "Use for: making images smaller for email, the web or storage, "
@@ -56,6 +69,8 @@ GROUP = Group(
                     "JPEG and WebP quality, 1 to 100. Lower is smaller.",
                     default=Setting("DEFAULT_QUALITY"),
                     cli=("-q",),
+                    minimum=1,
+                    maximum=100,
                 ),
                 Param(
                     "scale",
@@ -63,6 +78,8 @@ GROUP = Group(
                     "Resize to this percentage, e.g. 50.",
                     default=None,
                     cli=("-s",),
+                    minimum=1,
+                    maximum=MAX_SCALE_PERCENT,
                 ),
                 Param(
                     "max_dim",
@@ -70,6 +87,8 @@ GROUP = Group(
                     "Shrink so the longest side is at most this many pixels.",
                     default=None,
                     cli=("-m",),
+                    minimum=1,
+                    maximum=MAX_SIDE_PX,
                 ),
                 Param(
                     "force_jpeg",
@@ -108,6 +127,7 @@ GROUP = Group(
         ),
         Action(
             group="images",
+            surfaces=WITH_WEB,
             name="resize",
             guide=(
                 "Use for: changing image dimensions, such as for a website or an "
@@ -125,6 +145,8 @@ GROUP = Group(
                     "Width in pixels. Alone, it keeps the aspect ratio.",
                     default=None,
                     cli=("-w",),
+                    minimum=1,
+                    maximum=MAX_SIDE_PX,
                 ),
                 Param(
                     "height",
@@ -132,6 +154,8 @@ GROUP = Group(
                     "Height in pixels. Alone, it keeps the aspect ratio.",
                     default=None,
                     cli=("-h",),
+                    minimum=1,
+                    maximum=MAX_SIDE_PX,
                 ),
                 Param(
                     "scale",
@@ -139,12 +163,15 @@ GROUP = Group(
                     "Resize to this percentage, e.g. 50.",
                     default=None,
                     cli=("-s",),
+                    minimum=1,
+                    maximum=MAX_SCALE_PERCENT,
                 ),
                 _workers(),
             ),
         ),
         Action(
             group="images",
+            surfaces=WITH_WEB,
             name="convert",
             guide=(
                 "Use for: changing the image format: png to webp for the web, heic "
@@ -167,6 +194,7 @@ GROUP = Group(
         ),
         Action(
             group="images",
+            surfaces=WITH_WEB,
             name="strip",
             guide=(
                 "Use for: removing GPS location, camera and date data before "

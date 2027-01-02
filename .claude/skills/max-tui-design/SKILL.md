@@ -22,33 +22,35 @@ Every page in `max` (the Textual dashboard) should look like one product: the Ho
 
 ## The look: futuristic command center
 
-Deep navy panels, neon cyan for live values, magenta for peaks and "now", violet for focus. Uppercase card titles, big block digits for key numbers, thin block-character charts. Calm, dense and readable; no decoration that doesn't carry information.
+Deep navy panels, blue for titles and live values, orange for "now", focus and what's selected. Uppercase card titles, big block digits for key numbers, thin block-character charts. Calm, dense and readable; no decoration that doesn't carry information.
 
 ### Colours: theme tokens only
 
-The app registers `max-cyber` (`theme.py`). Style with its variables, in CSS and in `Content` styles alike. Never write a hex colour or a colour name (`red`, `green`) in page CSS or markup: a user can switch themes with Ctrl+P, and hard-coded colours break.
+The app registers `max-cyber` (`theme.py`). The colours come from the maintainer's portfolio site: blue on near-black navy, with orange as the highlight. Style with its variables, in CSS and in `Content` styles alike. Never write a hex colour or a colour name (`red`, `green`) in page CSS or markup: a user can switch themes with Ctrl+P, and hard-coded colours break.
 
 | Token | Means | Use for |
 |-------|-------|---------|
-| `$primary` (cyan) | live, important, "go" | big values, card titles, selected chips, running progress |
-| `$secondary` (magenta) | highlight | today's bar, peaks, the brand mark `◢◤` |
-| `$accent` (violet) | focus, where you are | the active page, focused inputs, the Jobs window's top edge |
-| `$success` / `$warning` / `$error` | state | done / waiting or busy / failed |
+| `$primary` (light blue) | live, important | big values, card titles, running progress |
+| `$secondary` (blue) | under the mouse | hovered borders, hover fills at 20-30%; too dark for text on a fill |
+| `$accent` (orange) | focus, where you are, highlight | the active page, selected chips, the card with the focus, today's label, the brand mark `/▴\`, the Jobs window's top edge |
+| `$success` / `$warning` (yellow) / `$error` | state | done / waiting or busy / failed |
 | `$panel` | page background | set on every page |
 | `$surface` | card background | every card |
 | `$boost` | hover, tracks, unselected chips | backgrounds, the empty part of bars |
 | `$border` | quiet lines | card borders, dividers |
 | `$text-muted` | secondary text | captions, meta lines, hints |
 
+Kinds of work (Video, Audio, PDF ...) take their colour from `home_stats.TYPE_LOOK`, and pages from `page_icons.page_colour`. Both use shade variables such as `$accent-lighten-2`, which `theme.py` sets to tones that stay apart. `tests/interface/tui/test_theme.py` fails when text drops below 4.5:1 or two kinds look alike.
+
 Load colours for a percentage: below 60% `$primary`, 60-84% `$warning`, 85% and up `$error` (`home_panel.load_colour`).
 
-Don't redefine `$variables` in the app CSS: those reach only the app's own CSS, not widgets' `DEFAULT_CSS` or `Content` styles. Change `theme.py` instead.
+Don't redefine `$variables` in the app CSS: those reach only the app's own CSS, not widgets' `DEFAULT_CSS` or `Content` styles. Change `theme.py` instead. When a theme sets `panel`, Textual ignores its `boost` and `$boost` comes out transparent, so `theme.py` names `boost` in `variables` too.
 
 ## Page anatomy
 
 ```
 ┌ page (padding 1 2, background $panel) ────────────────────────────┐
-│ ◢◤ PAGE // WHAT IT DOES                        [page controls]    │  header, height 3
+│ /▴\ PAGE // WHAT IT DOES                       [page controls]    │  header, height 3
 │ greeting or one-line help, muted                                  │
 │                                                                   │
 │ ╭ CARD TITLE ──────────╮  ╭ CARD TITLE ──────────╮                │  Grid row: grid-gutter 0 2
@@ -63,14 +65,14 @@ Don't redefine `$variables` in the app CSS: those reach only the app's own CSS, 
 
 ```python
 Content.assemble(
-    ("◢◤ ", "bold $secondary"),
+    HEADER_MARK,  # from max_cli.interface.tui.text
     ("DOWNLOAD", "bold $primary"),
     (" // MEDIA GRABBER\n", "bold"),
     ("One line that says what to do here", "$text-muted"),
 )
 ```
 
-**Cards.** Every section is a card: `$surface` background, `round $border`, an uppercase `border_title` in bold `$primary`, `padding: 0 1`. The border turns `$primary` on hover or when a field inside has focus:
+**Cards.** Every section is a card: `$surface` background, `round $border`, an uppercase `border_title` in bold `$primary`, `padding: 0 1`. The border turns `$secondary` on hover and `$accent` when a field inside has the focus:
 
 ```css
 .card {
@@ -82,8 +84,11 @@ Content.assemble(
     padding: 0 1;
     margin-bottom: 1;
 }
-.card:hover, .card:focus-within {
-    border: round $primary;
+.card:hover {
+    border: round $secondary;
+}
+.card:focus-within {
+    border: round $accent;
 }
 ```
 
@@ -100,7 +105,7 @@ Set titles in `on_mount`: `self.query_one("#my-card").border_title = "QUEUE"`.
 | Counts per day | `charts.BarChart` with `Bar(label, value, highlight=today)` | Shows its own empty-state sentence |
 | Counts per kind | `charts.HBarChart` with `HBar(label, value, style)` | Largest first |
 | Progress of one job | `charts.Meter` with a muted line under it: `42%  ·  2.1 MB/s  ·  0:31 left` | Not Textual's `ProgressBar`: it runs its own timer and ignores the theme |
-| A choice of 2-3 options | `.segmented` buttons | `-selected`: `$primary 25%` background, `$primary` text, `tall $primary` border |
+| A choice of 2-3 options | `.segmented` buttons | `-selected`: `$accent 15%` background, `$accent` text, `tall $accent` border |
 | A choice of many | `.chip` buttons in a `Grid` | Same selected style as segmented |
 | The main action | one `variant="success"` button, `width: 1fr` | One per page; secondary actions are plain buttons |
 | A list of jobs or events | rows with a coloured left edge (`border-left: outer <state colour>`) | See `DownloadRow`; align columns with fixed widths |
@@ -124,7 +129,7 @@ Separate facts on one line with `  ·  `. Label cards and headings in UPPERCASE;
 
 ## Smoothness rules (these caused real flicker)
 
-On Windows, Textual can't make the terminal draw a frame all at once, so every repaint risks a half-drawn screen. Fewer, smaller repaints:
+`interface/tui/sync_output.py` makes Windows Terminal draw each frame all at once (Textual asks for that only on Linux). The old console window and some other terminals can't, so there every repaint still risks a half-drawn screen. Fewer, smaller repaints:
 
 1. A page's timed refresh runs inside `with self.app.batch_update():`, one repaint for everything.
 2. Update a widget only when its value changed. Keep the last value and compare (`Tile.show`, `set_data` in `charts.py`).

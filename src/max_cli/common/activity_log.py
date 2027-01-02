@@ -38,6 +38,21 @@ def _write_json(path: Path, data: Any) -> None:
 # `max grab` downloads log under the command group name "grab", while the
 # Home card, the History filter and get_stats() count them as "download".
 CATEGORY_ALIASES = {"grab": "download"}
+# Arguments never written to the log: every ParamKind.SECRET param's name
+# (tests/test_activity_record.py checks). `pdf lock` once logged its password.
+SECRET_ARGUMENTS = frozenset({"password"})
+SECRET_MASK = "(hidden)"
+
+
+def _without_secrets(details: dict[str, Any]) -> dict[str, Any]:
+    args = details.get("args")
+    if not isinstance(args, dict) or not SECRET_ARGUMENTS & set(args):
+        return details
+    masked = {
+        name: SECRET_MASK if name in SECRET_ARGUMENTS and value else value
+        for name, value in args.items()
+    }
+    return {**details, "args": masked}
 
 
 class ActivityEntry:
@@ -55,7 +70,9 @@ class ActivityEntry:
         self.category = CATEGORY_ALIASES.get(category, category)
         self.action = action
         self.status = status
-        self.details = details or {}
+        # Entries read back pass here too, so the next save also cleans the
+        # ones an older Max wrote.
+        self.details = _without_secrets(details or {})
         self.duration_ms = duration_ms
 
     def to_dict(self) -> dict[str, Any]:

@@ -356,7 +356,9 @@ async def test_history_button_opens_the_history_tab():
 
 
 @pytest.mark.asyncio
-async def test_in_the_dashboard_the_queue_light_shows_the_worker():
+async def test_in_the_dashboard_an_empty_queue_shows_no_worker():
+    """The dashboard runs no tasks itself; it starts the background worker
+    only when tasks wait."""
     from max_cli.interface.tui.app import MaxDashboardApp
 
     app = MaxDashboardApp()
@@ -365,7 +367,39 @@ async def test_in_the_dashboard_the_queue_light_shows_the_worker():
         await pilot.pause()
         light = str(app.query_one("#queue-worker", Static).content)
 
-    assert light == "● RUNNING QUEUE"
+    assert light == "● QUEUE STOPPED"
+
+
+@pytest.mark.asyncio
+async def test_up_next_shows_the_first_tasks_and_counts_the_rest(monkeypatch):
+    monkeypatch.setattr(queue_panel, "WAITING_SHOWN", 3)
+    _queue(*(_task(TaskStatus.PENDING, f"Job {n}") for n in range(5)))
+    app = QueueApp()
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.pause()
+        titles = _titles(app, "#queue-waiting")
+        more = app.query_one("#queue-waiting-more", Static)
+
+        assert len(titles) == 3
+        assert more.display
+        assert "+ 2 more waiting" in str(more.content)
+        assert app.query_one("#queue-next").border_title == "UP NEXT (5)"
+
+
+@pytest.mark.asyncio
+async def test_pause_all_saves_the_queue_once():
+    """A save per task froze the page for seconds with a long queue."""
+    _queue(*(_task(TaskStatus.PENDING, f"Job {n}") for n in range(6)))
+    manager = get_task_manager()
+    app = QueueApp()
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.pause()
+        with patch.object(manager, "_save_queue", wraps=manager._save_queue) as saves:
+            app.query_one("#btn-pause-all", Button).press()
+            await pilot.pause()
+
+    assert saves.call_count == 1
+    assert {task.status for task in manager.get_all()} == {TaskStatus.PAUSED}
 
 
 @pytest.mark.asyncio

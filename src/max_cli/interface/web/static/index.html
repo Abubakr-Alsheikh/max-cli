@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Max</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header>
+  <h1><span class="mark" aria-hidden="true">/<b>▴</b>\</span> MAX <span class="dim">// FILE TOOLS</span></h1>
+  <p id="where">Your files stay on this computer. Max works on copies.</p>
+</header>
+<main>
+  <p id="notice" class="notice" role="alert" hidden></p>
+
+  <section id="files-card" class="card" aria-labelledby="files-title" hidden>
+    <div class="card-head">
+      <h2 id="files-title">Files</h2>
+      <button id="clear" type="button" class="quiet" hidden>Start over</button>
+    </div>
+    <label id="drop" class="drop">
+      <!-- Types, not suffixes: phones offer their photos only for image/*. -->
+      <input id="picker" type="file" accept="image/*,video/*,audio/*,application/pdf" multiple>
+      <strong>Choose files</strong>
+      <span>or drop video, audio, images and PDFs here</span>
+    </label>
+    <ol id="files" class="files"></ol>
+  </section>
+
+  <section id="actions-card" class="card" aria-labelledby="actions-title" hidden>
+    <h2 id="actions-title">What to do</h2>
+    <p id="actions-note" class="dim" hidden></p>
+    <div id="actions" class="actions"></div>
+  </section>
+
+  <form id="form" class="card" aria-labelledby="form-title" novalidate hidden>
+    <h2 id="form-title"></h2>
+    <p id="form-summary" class="dim"></p>
+    <div id="fields" class="fields"></div>
+    <details id="more" hidden>
+      <summary>More options</summary>
+      <div id="more-fields" class="fields"></div>
+    </details>
+    <p id="form-error" class="notice" role="alert" hidden></p>
+    <div class="row">
+      <button id="run" type="submit" class="primary">Run</button>
+      <button id="stop" type="button" hidden>Stop</button>
+      <span id="progress" role="status"></span>
+    </div>
+    <progress id="bar" max="100" aria-label="This file" hidden></progress>
+  </form>
+
+  <section id="results-card" class="card" aria-labelledby="results-title" hidden>
+    <h2 id="results-title" tabindex="-1">Results</h2>
+    <ul id="problems" class="problems"></ul>
+    <p id="message"></p>
+    <ul id="notes"></ul>
+    <dl id="values"></dl>
+    <ul id="results" class="results"></ul>
+  </section>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>

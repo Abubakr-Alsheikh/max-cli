@@ -1,8 +1,14 @@
+import html
 from pathlib import Path
 from typing import Any
 
+from max_cli.common.work_progress import report
+
 # inspect_pdf looks for text on this many pages; none means a scan.
 TEXT_CHECK_PAGES = 3
+POINTS_PER_INCH = 72
+STAMP_FONT_SIZE = 60
+STAMP_WIDTH = 0.9  # of the page
 
 
 def find_pdfs(folder: Path) -> list[Path]:
@@ -32,9 +38,9 @@ class PDFEngine:
         Combines multiple PDF files into one.
         Returns the total number of pages in the merged document.
         """
-        import fitz
+        import pymupdf
 
-        result_pdf = fitz.open()
+        result_pdf = pymupdf.open()
         total_pages = 0
 
         for path in input_paths:
@@ -42,7 +48,7 @@ class PDFEngine:
                 raise FileNotFoundError(f"File not found: {path}")
 
             try:
-                with fitz.open(path) as src:
+                with pymupdf.open(path) as src:
                     result_pdf.insert_pdf(src)
                     total_pages += src.page_count
             except Exception as e:
@@ -62,51 +68,35 @@ class PDFEngine:
         """
         import io
 
-        import fitz
+        import pymupdf
         from PIL import Image
 
         if not input_path.exists():
             raise FileNotFoundError(f"File not found: {input_path}")
 
         try:
-            doc = fitz.open(input_path)
+            doc = pymupdf.open(input_path)
         except Exception as exc:
             raise ValueError(f"Could not open PDF: {input_path.name}") from exc
 
-        page_count = len(doc)
-        img_list = []
-
-        for page_index in range(page_count):
-            page = doc.load_page(page_index)
-
-            pix = page.get_pixmap(dpi=dpi)
-
-            img_data = pix.tobytes("ppm")
-            img = Image.open(io.BytesIO(img_data))
-
-            if img.mode != "RGB":
-                img = img.convert("RGB")  # type: ignore[assignment]
-
-            img_list.append(img)
-
-        doc.close()
-
-        if not img_list:
-            raise ValueError(f"PDF '{input_path.name}' was empty or could not be read.")
-
-        try:
-            img_list[0].save(
-                output_path,
-                "PDF",
-                resolution=float(dpi),
-                save_all=True,
-                append_images=img_list[1:],
-                quality=quality,
-                optimize=True,
-            )
-        except Exception as e:
-            raise RuntimeError(f"Failed to save compressed PDF: {e}") from e
-
+        # One page at a time: a long PDF's pages don't fit in memory together.
+        with doc, pymupdf.open() as compressed:
+            for page in doc.pages():
+                pix = page.get_pixmap(dpi=dpi, alpha=False)
+                picture = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+                jpeg = io.BytesIO()
+                picture.save(jpeg, "JPEG", quality=quality, optimize=True)
+                points = POINTS_PER_INCH / dpi
+                new_page = compressed.new_page(
+                    width=pix.width * points, height=pix.height * points
+                )
+                new_page.insert_image(new_page.rect, stream=jpeg.getvalue())
+            page_count = len(compressed)
+            if not page_count:
+                raise ValueError(
+                    f"PDF '{input_path.name}' was empty or could not be read."
+                )
+            compressed.save(output_path, garbage=3, deflate=True)
         return page_count
 
     def bundle_pdfs(
@@ -146,10 +136,10 @@ class PDFEngine:
         Extracts specific pages from a PDF.
         page_ranges example: "1-5,8,11-15" (1-based indexing for user, converted to 0-based).
         """
-        import fitz
+        import pymupdf
 
-        doc = fitz.open(input_path)
-        new_doc = fitz.open()
+        doc = pymupdf.open(input_path)
+        new_doc = pymupdf.open()
 
         pages_to_keep: set[int] = set()
         parts = page_ranges.split(",")
@@ -184,11 +174,11 @@ class PDFEngine:
         A locked PDF gives only `encrypted`. Raises RuntimeError for a file
         PyMuPDF can't open.
         """
-        import fitz
+        import pymupdf
 
         try:
-            doc = fitz.open(input_path)
-        except (fitz.FileDataError, RuntimeError, ValueError) as e:
+            doc = pymupdf.open(input_path)
+        except (pymupdf.FileDataError, RuntimeError, ValueError) as e:
             raise RuntimeError(f"Couldn't read this PDF: {e}") from e
         with doc:
             if doc.needs_pass:
@@ -212,9 +202,9 @@ class PDFEngine:
 
     def get_page_count(self, input_path: Path) -> int:
         """Returns the total number of pages in a PDF."""
-        import fitz
+        import pymupdf
 
-        with fitz.open(input_path) as doc:
+        with pymupdf.open(input_path) as doc:
             return doc.page_count
 
     def split_by_range(
@@ -238,9 +228,9 @@ class PDFEngine:
         Returns:
             Number of pages in output
         """
-        import fitz
+        import pymupdf
 
-        with fitz.open(input_path) as doc:
+        with pymupdf.open(input_path) as doc:
             total_pages = doc.page_count
 
             if end == -1 or end > total_pages:
@@ -254,7 +244,7 @@ class PDFEngine:
             start_idx = start - 1
             end_idx = end - 1
 
-            new_doc = fitz.open()
+            new_doc = pymupdf.open()
 
             if keep:
                 for p_idx in range(start_idx, end_idx + 1):
@@ -287,16 +277,16 @@ class PDFEngine:
         Returns:
             List of output file paths
         """
-        import fitz
+        import pymupdf
 
-        with fitz.open(input_path) as doc:
+        with pymupdf.open(input_path) as doc:
             total_pages = doc.page_count
             stem = input_path.stem
 
             output_files = []
 
             for chunk_num in range(0, total_pages, chunk_size):
-                new_doc = fitz.open()
+                new_doc = pymupdf.open()
 
                 start_idx = chunk_num
                 end_idx = min(chunk_num + chunk_size, total_pages)
@@ -323,43 +313,48 @@ class PDFEngine:
         opacity: float = 0.3,
         rotation: int = 45,
     ) -> None:
-        """
-        Overlays text on the center of every page.
-        """
-        import fitz
+        """Lay the text over the centre of every page. It wraps and shrinks to
+        fit the page, in any script."""
+        import pymupdf
 
-        doc = fitz.open(input_path)
-
-        for page in doc:
-            rect = page.rect
-            center = fitz.Point(rect.width / 2, rect.height / 2)
-
-            page.insert_text(
-                center,
-                text,
-                fontsize=60,
-                fontname="helv",
-                color=(0.5, 0.5, 0.5),
-                fill_opacity=opacity,
-                rotate=0,
-            )
-
-        doc.save(output_path)
-        doc.close()
+        longest_word = max((len(word) for word in text.split()), default=1)
+        with pymupdf.open(input_path) as doc:
+            for page in doc.pages():
+                width = page.rect.width * STAMP_WIDTH
+                font_size = min(STAMP_FONT_SIZE, width / longest_word)
+                content = (
+                    f'<div style="font-family: sans-serif; font-size: {font_size}px;'
+                    ' text-align: center; color: #808080">'
+                    f"{html.escape(text)}</div>"
+                )
+                left = page.rect.x0 + (page.rect.width - width) / 2
+                box = pymupdf.Rect(left, page.rect.y0, left + width, page.rect.y1)
+                # The text goes to the top of its box: measure it on a spare
+                # page, then move the box down to centre it.
+                with pymupdf.open() as spare:
+                    trial = spare.new_page(
+                        width=page.rect.width, height=page.rect.height
+                    )
+                    room, _ = trial.insert_htmlbox(trial.rect & box, content)
+                box.y0 += max(0, room) / 2
+                page.insert_htmlbox(box, content, opacity=opacity)
+            doc.save(output_path)
 
     def set_password(self, input_path: Path, output_path: Path, password: str) -> None:
         """
         Encrypts the PDF with a user password.
         """
-        import fitz
+        import pymupdf
 
-        doc = fitz.open(input_path)
+        doc = pymupdf.open(input_path)
         perm = int(
-            fitz.PDF_PERM_ACCESSIBILITY | fitz.PDF_PERM_PRINT | fitz.PDF_PERM_COPY
+            pymupdf.PDF_PERM_ACCESSIBILITY
+            | pymupdf.PDF_PERM_PRINT
+            | pymupdf.PDF_PERM_COPY
         )
         doc.save(
             output_path,
-            encryption=fitz.PDF_ENCRYPT_AES_256,
+            encryption=pymupdf.PDF_ENCRYPT_AES_256,
             user_pw=password,
             permissions=perm,
         )
@@ -369,13 +364,15 @@ class PDFEngine:
         self, input_path: Path, output_dir: Path, extract_images: bool = True
     ) -> int:
         """
-        Rips images out of the PDF and saves them to a folder.
+        Rips images out of the PDF and saves them to a folder. An image
+        used on several pages (a logo) is saved once, named after the first.
         Returns count of extracted items.
         """
-        import fitz
+        import pymupdf
 
-        doc = fitz.open(input_path)
+        doc = pymupdf.open(input_path)
         count = 0
+        saved: set[int] = set()
 
         if extract_images:
             for page_index in range(len(doc)):
@@ -384,6 +381,9 @@ class PDFEngine:
 
                 for img_index, img in enumerate(image_list):
                     xref = img[0]
+                    if xref in saved:
+                        continue
+                    saved.add(xref)
                     base_image = doc.extract_image(xref)
                     image_bytes = base_image["image"]
                     ext = base_image["ext"]
@@ -409,7 +409,7 @@ class PDFEngine:
         """
         import io
 
-        import fitz
+        import pymupdf
         from PIL import Image
 
         try:
@@ -423,7 +423,7 @@ class PDFEngine:
         if not input_path.exists():
             raise FileNotFoundError(f"File not found: {input_path}")
 
-        doc = fitz.open(input_path)
+        doc = pymupdf.open(input_path)
         full_text = []
 
         for page_num in range(len(doc)):
@@ -434,6 +434,7 @@ class PDFEngine:
 
             text = pytesseract.image_to_string(img, lang=lang)
             full_text.append(f"--- Page {page_num + 1} ---\n{text}")
+            report((page_num + 1) / len(doc))
 
         doc.close()
 
@@ -451,15 +452,15 @@ class PDFEngine:
         Returns:
             Dictionary mapping field names to their values
         """
-        import fitz
+        import pymupdf
 
         if not input_path.exists():
             raise FileNotFoundError(f"File not found: {input_path}")
 
-        doc = fitz.open(input_path)
+        doc = pymupdf.open(input_path)
         form_data: dict[str, str] = {}
 
-        for page in doc:
+        for page in doc.pages():
             widgets = page.widgets()
             for widget in widgets:
                 if widget.field_name and widget.field_value:
@@ -479,46 +480,35 @@ class PDFEngine:
             output_path: Output PDF file
             field_values: Dictionary mapping field names to values
         """
-        import fitz
+        import pymupdf
 
         if not input_path.exists():
             raise FileNotFoundError(f"File not found: {input_path}")
 
-        doc = fitz.open(input_path)
-
-        for page in doc:
-            widgets = page.widgets()
-            for widget in widgets:
-                if widget.field_name and widget.field_name in field_values:
-                    widget.field_value = field_values[widget.field_name]
-                    widget.update()
-
-        doc.save(output_path)
-        doc.close()
+        with pymupdf.open(input_path) as doc:
+            missing = set(field_values)
+            for page in doc.pages():
+                for widget in page.widgets():
+                    if widget.field_name in field_values:
+                        widget.field_value = field_values[widget.field_name]
+                        widget.update()
+                        missing.discard(widget.field_name)
+            if missing:
+                raise ValueError(f"The form has no field {', '.join(sorted(missing))}.")
+            doc.save(output_path)
 
     def flatten_form(self, input_path: Path, output_path: Path) -> None:
         """
         Flatten PDF form (convert fields to regular content).
         """
-        import fitz
+        import pymupdf
 
         if not input_path.exists():
             raise FileNotFoundError(f"File not found: {input_path}")
 
-        doc = fitz.open(input_path)
-
-        for page in doc:
-            widgets = page.widgets()
-            for widget in widgets:
-                if widget.field_type in (
-                    fitz.PDF_WIDGET_TYPE_TEXT,
-                    fitz.PDF_WIDGET_TYPE_CHECKBOX,
-                    fitz.PDF_WIDGET_TYPE_RADIOBUTTON,
-                ):
-                    widget.field_flags = fitz.PDF_FIELD_IS_READONLY
-
-        doc.save(output_path)
-        doc.close()
+        with pymupdf.open(input_path) as doc:
+            doc.bake(annots=False, widgets=True)
+            doc.save(output_path)
 
     def optimize_pdf(
         self,
@@ -538,12 +528,12 @@ class PDFEngine:
             compress_images: Compress images
             linearize: Create web-optimized (linearized) PDF
         """
-        import fitz
+        import pymupdf
 
         if not input_path.exists():
             raise FileNotFoundError(f"File not found: {input_path}")
 
-        doc = fitz.open(input_path)
+        doc = pymupdf.open(input_path)
 
         if remove_unused:
             garbage = 4
@@ -568,15 +558,15 @@ class PDFEngine:
         Returns:
             Dictionary with comparison results
         """
-        import fitz
+        import pymupdf
 
         if not path1.exists():
             raise FileNotFoundError(f"File not found: {path1}")
         if not path2.exists():
             raise FileNotFoundError(f"File not found: {path2}")
 
-        doc1 = fitz.open(path1)
-        doc2 = fitz.open(path2)
+        doc1 = pymupdf.open(path1)
+        doc2 = pymupdf.open(path2)
 
         result: dict[str, Any] = {
             "file1": path1.name,
@@ -607,7 +597,13 @@ class PDFEngine:
             pix1 = page1.get_pixmap()
             pix2 = page2.get_pixmap()
 
-            if pix1.width != pix2.width or pix1.height != pix2.height:
+            if (pix1.width, pix1.height) == (pix2.width, pix2.height):
+                # Scans hold no text: only the picture tells them apart.
+                if text1 == text2 and pix1.samples != pix2.samples:
+                    result["pages_equal"] = False
+                    result["differences"].append(f"Page {i + 1}: Looks different")
+            else:
+                result["pages_equal"] = False
                 result["differences"].append(
                     f"Page {i + 1}: Dimensions differ ({pix1.width}x{pix1.height} vs {pix2.width}x{pix2.height})"
                 )

@@ -1,7 +1,14 @@
 """Catalog entries for `max audio`. `tests/test_catalog_drift.py` checks them against the CLI."""
 
 from max_cli.common import file_kinds
-from max_cli.core.catalog.spec import Action, Danger, Group, Param, ParamKind
+from max_cli.core.catalog.spec import (
+    WITH_WEB,
+    Action,
+    Danger,
+    Group,
+    Param,
+    ParamKind,
+)
 from max_cli.core.presets import (
     AUDIO_COMPRESS_BITRATES,
     AUDIO_ORGANIZE_PATTERNS,
@@ -64,6 +71,7 @@ GROUP = Group(
     actions=(
         Action(
             group="audio",
+            surfaces=WITH_WEB,
             name="compress",
             guide=(
                 "Use for: making audio files smaller, such as for a phone or an "
@@ -196,6 +204,7 @@ GROUP = Group(
         ),
         Action(
             group="audio",
+            surfaces=WITH_WEB,
             name="get",
             guide=(
                 "Use for: reading a song's tags (title, artist, album, track "
@@ -204,7 +213,14 @@ GROUP = Group(
             ),
             summary="Show a file's tags (title, artist, album ...) and its length and bitrate.",
             operation=f"{OPS}:get",
-            params=(_target("Audio file to read."),),
+            params=(
+                Param(
+                    "target",
+                    ParamKind.FILE,
+                    "Audio file to read.",
+                    kinds=(file_kinds.AUDIO,),
+                ),
+            ),
             danger=Danger.NONE,
         ),
         Action(

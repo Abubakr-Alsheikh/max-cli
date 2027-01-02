@@ -20,6 +20,7 @@ HEAVY_PACKAGES = [
     "openai",
     "PIL",
     "fitz",
+    "pymupdf",
     "mutagen",
     "requests",
     "textual",

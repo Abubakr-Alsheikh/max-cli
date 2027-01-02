@@ -1,0 +1,22 @@
+/* Max's blue and orange, as in the dashboard (interface/tui/theme.py) and
+   the page `max serve` opens. */
+:root {
+  --md-primary-fg-color: #1d4ed8;
+  --md-primary-fg-color--light: #3b82f6;
+  --md-primary-fg-color--dark: #1e40af;
+  --md-accent-fg-color: #c2410c;
+  --md-accent-fg-color--transparent: #f973161a;
+}
+
+[data-md-color-scheme="slate"] {
+  --md-primary-fg-color: #0f172a;
+  --md-primary-fg-color--dark: #020617;
+  --md-default-bg-color: #020617;
+  --md-code-bg-color: #0f172a;
+  --md-typeset-a-color: #60a5fa;
+  --md-accent-fg-color: #f97316;
+}
+
+.md-header {
+  border-bottom: 2px solid #f97316;
+}

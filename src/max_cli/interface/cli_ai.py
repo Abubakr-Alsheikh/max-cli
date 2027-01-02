@@ -26,11 +26,6 @@ app = typer.Typer()
 # Earlier conversation turns a chat session starts from.
 CHAT_MEMORY_TURNS = 20
 EXIT_WORDS = ("exit", "quit")
-DANGER_NOTES = {
-    "moves": "moves or renames files",
-    "overwrites": "overwrites files in place",
-    "deletes": "deletes files",
-}
 STEP_STYLES = {
     "loaded": ("·", "dim"),
     "looked": ("·", "dim"),
@@ -64,10 +59,11 @@ def _get_engine():
 
 
 def _confirm(call: "ActionCall") -> bool:
-    """The agent asks before it moves, overwrites or deletes files."""
-    note = DANGER_NOTES.get(call.action.danger.value, "changes files")
+    """The agent asks before it moves, overwrites or deletes files, and
+    before long work (AGENT_CONFIRM_HEAVY)."""
     return Confirm.ask(
-        f"[yellow]Run [bold]{escape(call.describe())}[/bold]? It {note}.[/yellow]"
+        f"[yellow]Run [bold]{escape(call.describe())}[/bold]? "
+        f"It {call.note()}.[/yellow]"
     )
 
 

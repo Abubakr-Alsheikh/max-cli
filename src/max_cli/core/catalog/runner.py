@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
 from max_cli.common.exceptions import ProcessingError, ValidationError
+from max_cli.common.typed_path import typed_path
+from max_cli.common.work_progress import listen
 from max_cli.core.catalog import get_action
 from max_cli.core.catalog.spec import (
     LIST_SEPARATOR,
@@ -33,6 +35,7 @@ if TYPE_CHECKING:
 
 TRUE_WORDS = frozenset({"true", "yes", "y", "1", "on"})
 FALSE_WORDS = frozenset({"false", "no", "n", "0", "off"})
+CANCELLED_NOTE = "Cancelled while it ran."
 
 
 def _is_empty(value: Any) -> bool:
@@ -43,7 +46,7 @@ def _coerce(action: Action, param: Param, value: Any) -> Any:
     kind = param.kind
     try:
         if kind in PATH_KINDS:
-            return Path(str(value)).expanduser()
+            return typed_path(str(value))
         if kind == ParamKind.INT:
             return int(value)
         if kind == ParamKind.FLOAT:
@@ -186,6 +189,10 @@ def _download_progress(task: TaskItem) -> Callable[[dict[str, Any]], None]:
     return record
 
 
+def _set_progress(task: TaskItem, share: float) -> None:
+    task.progress = round(share * 100, 1)
+
+
 def _clock(seconds: int) -> str:
     minutes, seconds = divmod(seconds, 60)
     hours, minutes = divmod(minutes, 60)
@@ -217,14 +224,20 @@ def _action_executor(task: TaskItem) -> dict[str, Any]:
     hooks = _task_hooks(task, _operation(action))
     started = time.monotonic()
     try:
-        result = run_action(action, args, **hooks)
+        with listen(lambda share: _set_progress(task, share)):
+            result = run_action(action, args, **hooks)
     except OperationCancelled:
         raise
     except Exception as e:
+        if task.status == TaskStatus.CANCELLED:
+            # The worker ended its FFmpeg: a cancel, not a failure to log.
+            raise OperationCancelled(CANCELLED_NOTE) from e
         record(
             action, args, error=str(e), seconds=time.monotonic() - started, via="queue"
         )
         raise
+    if task.status == TaskStatus.CANCELLED and not result.ok:
+        raise OperationCancelled(CANCELLED_NOTE)
     # Home and History count the work the worker did, not only what was queued.
     record(action, args, result, seconds=time.monotonic() - started, via="queue")
     if not result.ok:

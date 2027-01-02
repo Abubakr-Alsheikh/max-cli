@@ -6,9 +6,22 @@ import subprocess
 from pathlib import Path
 from typing import Any, Optional
 
-from max_cli.core.engines.ffmpeg_base import FFmpegEngine
+from max_cli.common.work_progress import current_listener
+from max_cli.core.engines.ffmpeg_base import FFMPEG_ERROR_PREFIX, FFmpegEngine
 
 logger = logging.getLogger(__name__)
+
+MOTION_FILE = "motion.trf"  # stabilize's notes, in a temporary folder
+
+# (video, audio) encoders for a container that can't hold H.264 and AAC, used
+# when the streams can't be copied into it.
+DEFAULT_REENCODE_CODECS = ("libx264", "aac")
+REENCODE_CODECS = {
+    ".webm": ("libvpx-vp9", "libopus"),
+    ".wmv": ("wmv2", "wmav2"),
+    ".mpg": ("mpeg2video", "mp2"),
+    ".avi": ("libx264", "libmp3lame"),
+}
 
 
 def resolve_concat_inputs(target: Path) -> list[Path]:
@@ -136,12 +149,14 @@ class VideoEngine(FFmpegEngine):
             # The first pass only measures: no sound, and nothing written.
             self._run(
                 [ffmpeg, "-y", "-i", str(input_path), *video, "-pass", "1", "-an"]
-                + ["-loglevel", "error", "-f", "null", "-"]
+                + ["-loglevel", "error", "-f", "null", "-"],
+                part=(1, 2),
             )
             self._run(
                 [ffmpeg, "-y", "-i", str(input_path), *video, "-pass", "2"]
                 + ["-c:a", "aac", "-b:a", f"{audio_kbps}k"]
-                + ["-movflags", "+faststart", "-loglevel", "error", str(output_path)]
+                + ["-movflags", "+faststart", "-loglevel", "error", str(output_path)],
+                part=(2, 2),
             )
 
     def find_silences(
@@ -205,7 +220,8 @@ class VideoEngine(FFmpegEngine):
             self._run(
                 [str(self.ffmpeg_path), "-y", "-i", str(input_path)]
                 + [self._script_option("filter_complex"), str(script), *maps]
-                + ["-loglevel", "error", str(output_path)]
+                + ["-loglevel", "error", str(output_path)],
+                seconds=sum(end - start for start, end in segments),
             )
 
     def convert_format(self, input_path: Path, output_path: Path) -> dict[str, Any]:
@@ -228,17 +244,23 @@ class VideoEngine(FFmpegEngine):
 
         try:
             self._run(cmd)
-        except subprocess.CalledProcessError:
-            # If copy fails (incompatible container), re-encode
+        except RuntimeError as e:
+            # FFmpeg says why when the container can't hold these streams. One
+            # ended by a cancel says nothing: don't start it again.
+            if not str(e).removeprefix(FFMPEG_ERROR_PREFIX).strip():
+                raise
+            video_codec, audio_codec = REENCODE_CODECS.get(
+                output_path.suffix.lower(), DEFAULT_REENCODE_CODECS
+            )
             cmd_reencode = [
                 str(self.ffmpeg_path),
                 "-y",
                 "-i",
                 str(input_path),
                 "-c:v",
-                "libx264",
+                video_codec,
                 "-c:a",
-                "aac",
+                audio_codec,
                 "-loglevel",
                 "error",
                 str(output_path),
@@ -317,12 +339,36 @@ class VideoEngine(FFmpegEngine):
                 ]
             )
 
-        self._run(cmd)
+        self._run(cmd, seconds=self._trimmed_length(input_path, start, end, duration))
         return {
             "output_path": str(output_path),
             "output_files": [str(output_path)],
             "message": f"Trimmed: {input_path.name}",
         }
+
+    def _trimmed_length(
+        self,
+        input_path: Path,
+        start: str,
+        end: Optional[str],
+        duration: Optional[str],
+    ) -> Optional[float]:
+        """The cut's length, for the percentage only: 0 (no percentage) for
+        times in a form only FFmpeg reads."""
+        from max_cli.core.engines.download_section import parse_time
+
+        if current_listener() is None:
+            return None
+        try:
+            first = parse_time(start) or 0.0
+            last = parse_time(end)
+            kept = parse_time(duration)
+        except ValueError:
+            return 0.0
+        left = max((self._get_duration(input_path) or 0.0) - first, 0.0)
+        if last is not None:
+            kept = max(last - first, 0.0)
+        return left if kept is None else min(left, kept)
 
     def get_thumbnail(
         self, input_path: Path, output_path: Path, time: str = "00:00:01"
@@ -414,7 +460,7 @@ class VideoEngine(FFmpegEngine):
                 "error",
                 str(output_path),
             ]
-            self._run(cmd)
+            self._run(cmd, joins=input_paths)
         finally:
             if list_file.exists():
                 list_file.unlink()
@@ -530,43 +576,25 @@ class VideoEngine(FFmpegEngine):
         self._run(cmd)
 
     def stabilize_video(self, input_path: Path, output_path: Path) -> None:
-        """
-        Stabilize shaky video using vidstab filter.
-        Two-pass process for best results.
-        """
-        temp_trf = input_path.parent / f"{input_path.stem}_stabilize.trf"
+        """Smooth shaky footage in two passes: the first writes down how the
+        camera moved, the second moves the picture against it."""
+        import tempfile
 
-        try:
-            cmd1 = [
-                str(self.ffmpeg_path),
-                "-y",
-                "-i",
-                str(input_path),
-                "-vf",
-                "vidstabdetect=shakiness=5:accuracy=15",
-                "-f",
-                "null",
-                "-",
-            ]
-            self._run(cmd1)
-
-            cmd2 = [
-                str(self.ffmpeg_path),
-                "-y",
-                "-i",
-                str(input_path),
-                "-vf",
-                f"vidstabtransform=input={temp_trf}:smoothing=10:optalgo=gauss:maxshift=50:maxangle=0.1:crop=black:zoom=0:interpol=linear",
-                "-c:a",
-                "copy",
-                "-loglevel",
-                "error",
-                str(output_path),
-            ]
-            self._run(cmd2)
-        finally:
-            if temp_trf.exists():
-                temp_trf.unlink()
+        read = [str(self.ffmpeg_path), "-y", "-i", str(input_path.absolute())]
+        with tempfile.TemporaryDirectory(prefix="max-stabilize-") as name:
+            folder = Path(name)
+            detect = f"vidstabdetect=shakiness=5:accuracy=15:result={MOTION_FILE}"
+            self._run([*read, "-vf", detect, "-f", "null", "-"], folder, part=(1, 2))
+            transform = (
+                f"vidstabtransform=input={MOTION_FILE}:smoothing=10:optalgo=gauss"
+                ":maxshift=50:maxangle=0.1:crop=black:zoom=0:interpol=linear"
+            )
+            self._run(
+                [*read, "-vf", transform, "-c:a", "copy", "-loglevel", "error"]
+                + [str(output_path.absolute())],
+                folder,
+                part=(2, 2),
+            )
 
     def screen_record(
         self,

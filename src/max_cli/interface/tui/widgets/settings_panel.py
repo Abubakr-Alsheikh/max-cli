@@ -24,10 +24,12 @@ from textual.containers import Grid, Horizontal, Vertical
 from textual.content import Content
 from textual.widgets import Button, Checkbox, Input, Label, Select, Static
 
+from max_cli.common.typed_path import typed_path, unquoted
 from max_cli.common.utils import format_size
 from max_cli.config import Settings, settings
-from max_cli.interface.tui.text import markup, relative_time
+from max_cli.interface.tui.text import HEADER_MARK, markup, relative_time
 from max_cli.interface.tui.widgets.ai_slot import FALLBACK, MAIN, AISlot, slot_settings
+from max_cli.interface.tui.widgets.clearable_input import ClearableInput
 from max_cli.interface.tui.workers import show_from_worker
 
 KEEP_DAYS = 30
@@ -141,6 +143,15 @@ CARDS: tuple[tuple[str, str, tuple[SettingField, ...]], ...] = (
         "settings-agent",
         (
             SettingField(
+                "AGENT_CONFIRM_HEAVY",
+                "Ask before long work",
+                "bool",
+                "Before the agent compresses, converts or downloads several "
+                "files, or runs anything on more than 10, it asks you first. "
+                "On by default.",
+                wide=True,
+            ),
+            SettingField(
                 "AGENT_SHELL",
                 "Let the agent run commands",
                 "bool",
@@ -248,7 +259,7 @@ class SettingsPanel(Vertical):
         margin-bottom: 1;
     }
     SettingsPanel .settings-card:focus-within {
-        border: round $primary;
+        border: round $accent;
     }
     SettingsPanel .settings-grid {
         grid-size: 2;
@@ -359,7 +370,7 @@ class SettingsPanel(Vertical):
     @staticmethod
     def _brand() -> Content:
         return Content.assemble(
-            ("◢◤ ", "bold $secondary"),
+            HEADER_MARK,
             ("SETTINGS", "bold $primary"),
             (" // DEFAULTS AND UPKEEP\n", "bold"),
             (
@@ -379,11 +390,11 @@ class SettingsPanel(Vertical):
         if field.kind == "choice":
             control: Any = Select(list(field.choices), allow_blank=False, id=widget_id)
         elif field.kind == "path":
-            text_input = Input(id=widget_id, placeholder=field.help)
+            text_input = ClearableInput(id=widget_id, placeholder=field.help)
             button = Button("Change...", id=f"browse-{field.name}")
             control = Horizontal(text_input, button, classes="setting-row")
         else:
-            control = Input(
+            control = ClearableInput(
                 id=widget_id,
                 type="integer" if field.kind == "int" else "text",
                 placeholder=field.help,
@@ -453,7 +464,10 @@ class SettingsPanel(Vertical):
             return "true" if widget.value else "false"
         if isinstance(widget, Select):
             return None if widget.is_blank() else str(widget.value)
-        return widget.value.strip() if isinstance(widget, Input) else ""
+        if not isinstance(widget, Input):
+            return ""
+        is_path = FIELDS[name].kind == "path"
+        return unquoted(widget.value) if is_path else widget.value.strip()
 
     def changes(self) -> dict[str, Optional[str]]:
         """Settings whose control differs from the saved value, the AI
@@ -522,7 +536,8 @@ class SettingsPanel(Vertical):
         from max_cli.interface.tui.widgets.path_picker import PathPicker, PickMode
 
         folder_input = self.query_one("#set-GRAB_DEFAULT_PATH", Input)
-        start = Path(folder_input.value) if folder_input.value.strip() else None
+        typed = unquoted(folder_input.value)
+        start = typed_path(typed) if typed else None
 
         def _picked(path: Optional[Path]) -> None:
             if path is not None:

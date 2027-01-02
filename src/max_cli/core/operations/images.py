@@ -119,6 +119,7 @@ def _run_batch(
         "over_size": [
             result["file_name"] for result in done if result.get("fits") is False
         ],
+        "stills": [result["file_name"] for result in done if result.get("still")],
         "failed": [
             {"file": Path(result["item"]).name, "error": result["error"]}
             for result in failed
@@ -131,6 +132,8 @@ def _run_batch(
         message += f" ({len(failed)} of {len(images)} images failed)"
     if details["over_size"]:
         message += f" ({len(details['over_size'])} still over the size)"
+    if details["stills"]:
+        message += f" ({len(details['stills'])} animated, kept as a still picture)"
     return ActionResult(
         ok=True,
         message=message,

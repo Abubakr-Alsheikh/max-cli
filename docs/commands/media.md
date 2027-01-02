@@ -73,7 +73,7 @@ Max saves the result next to the input as `{stem}.{format}`. This command has no
 
 **Options:**
 
-- `--format`, `-f` - Target format: `mp4`, `mkv` or `avi` (default: `mp4`)
+- `--format`, `-f` - Target format: `mp4`, `mkv`, `avi`, `mov`, `webm`, `m4v`, `flv`, `wmv`, `ts`, `mpg` or `3gp` (default: `mp4`). Max copies the streams when the new container can hold them, and encodes the video again when it can't
 - `--recursive`, `--redo`, `--queue` - See [Several files at once](#several-files-at-once)
 
 ## to-audio

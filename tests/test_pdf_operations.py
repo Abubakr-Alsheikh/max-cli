@@ -4,7 +4,7 @@ list parameters (`multiple`) and masked ones (SECRET)."""
 from pathlib import Path
 from unittest.mock import MagicMock
 
-import fitz
+import pymupdf
 import pytest
 
 from max_cli.common.events import EventEmitter
@@ -21,7 +21,7 @@ from max_cli.core.operations import pdf
 
 
 def _pages(path: Path) -> int:
-    with fitz.open(path) as doc:
+    with pymupdf.open(path) as doc:
         return doc.page_count
 
 

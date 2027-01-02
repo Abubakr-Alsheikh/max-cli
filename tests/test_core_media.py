@@ -381,8 +381,9 @@ class TestMediaEngineDenoise:
 
         call_args = mock_popen.call_args[0][0]
         af_idx = call_args.index("-af")
-        assert "arnndn" in call_args[af_idx + 1]
-        assert "model.rnn" in call_args[af_idx + 1]
+        # By name, from its own folder: a path would need escaping.
+        assert call_args[af_idx + 1] == "arnndn=m=model.rnn"
+        assert mock_popen.call_args.kwargs["cwd"] == Path("/fake")
         cv_idx = call_args.index("-c:v")
         assert call_args[cv_idx + 1] == "copy"
         assert mock_resolve.called
@@ -513,7 +514,7 @@ class TestConcatDemuxerList:
     def _captured_list(engine: MediaEngine, inputs, output) -> str:
         captured = {}
 
-        def fake_run(cmd):
+        def fake_run(cmd, **kwargs):
             list_file = Path(cmd[cmd.index("-i") + 1])
             captured["text"] = list_file.read_text(encoding="utf-8")
 

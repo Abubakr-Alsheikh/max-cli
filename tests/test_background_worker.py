@@ -89,3 +89,42 @@ def test_the_worker_gets_no_console_window_on_windows():
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX sessions")
 def test_the_worker_starts_its_own_session_elsewhere():
     assert background_worker._detached() == {"start_new_session": True}
+
+
+def test_the_worker_runs_below_normal_priority(monkeypatch):
+    """FFmpeg inherits the worker's priority, so the dashboard and the
+    user's apps get the processor first."""
+    import psutil
+
+    asked = []
+
+    class FakeProcess:
+        def nice(self, value=None):
+            if value is None:
+                return 0
+            asked.append(value)
+
+    monkeypatch.setattr(psutil, "Process", FakeProcess)
+
+    background_worker.lower_priority()
+
+    expected = (
+        psutil.BELOW_NORMAL_PRIORITY_CLASS
+        if sys.platform == "win32"
+        else background_worker.WORKER_NICENESS
+    )
+    assert asked == [expected]
+
+
+def test_a_refused_priority_change_only_logs(monkeypatch):
+    import psutil
+
+    class Refusing:
+        def nice(self, value=None):
+            if value is None:
+                return 0
+            raise psutil.AccessDenied()
+
+    monkeypatch.setattr(psutil, "Process", Refusing)
+
+    background_worker.lower_priority()  # no exception

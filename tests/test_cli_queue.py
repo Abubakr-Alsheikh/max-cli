@@ -124,13 +124,89 @@ class TestCancelAndRetry:
         result = runner.invoke(queue_app, ["cancel", task.id])
 
         assert result.exit_code == 0, result.output
-        assert f"Cancelled task {task.id}" in result.output
+        assert f"Cancelled 1 task: {task.id}" in result.output
         assert get_task_manager().get_all() == []
 
     def test_cancel_unknown_task_fails(self):
         result = runner.invoke(queue_app, ["cancel", "nope1234"])
         assert result.exit_code == 1
-        assert "not found or already finished" in result.output
+        assert "nope1234 matches no queued task" in result.output
+
+    def test_cancel_takes_several_ids_and_the_start_of_one(self):
+        first, second, kept = (_add_task(name) for name in ("One", "Two", "Kept"))
+
+        result = runner.invoke(queue_app, ["cancel", first.id, second.id[:4]])
+
+        assert result.exit_code == 0, result.output
+        assert "Cancelled 2 tasks" in result.output
+        assert [task.id for task in get_task_manager().get_all()] == [kept.id]
+
+    def test_an_id_start_that_fits_several_tasks_cancels_nothing(self):
+        tasks = [
+            get_task_manager().add(TaskItem(id=f"ab{n}00000", type=TaskType.CUSTOM))
+            for n in range(2)
+        ]
+
+        result = runner.invoke(queue_app, ["cancel", "ab"])
+
+        assert result.exit_code == 1
+        assert "matches several" in result.output
+        assert len(get_task_manager().get_all()) == len(tasks)
+
+    def test_cancel_all_asks_then_cancels_waiting_paused_and_running(self):
+        _add_task("Waiting")
+        _add_task("Paused", status=TaskStatus.PAUSED)
+        running = _add_task("Running", status=TaskStatus.RUNNING)
+
+        refused = runner.invoke(queue_app, ["cancel", "--all"], input="n\n")
+        assert len(get_task_manager().get_all()) == 3, refused.output
+
+        result = runner.invoke(queue_app, ["cancel", "--all"], input="y\n")
+
+        assert result.exit_code == 0, result.output
+        assert "Cancel 3 tasks?" in result.output
+        assert "Cancelled 3 tasks" in result.output
+        # The running one stays until its worker stops it.
+        left = get_task_manager().get_all()
+        assert [(t.id, t.status) for t in left] == [(running.id, TaskStatus.CANCELLED)]
+
+    def test_cancel_all_with_force_doesnt_ask(self):
+        _add_task("Waiting")
+
+        result = runner.invoke(queue_app, ["cancel", "--all", "--force"])
+
+        assert result.exit_code == 0, result.output
+        assert "?" not in result.output
+        assert get_task_manager().get_all() == []
+
+    def test_cancel_with_no_ids_and_no_all_fails(self):
+        result = runner.invoke(queue_app, ["cancel"])
+
+        assert result.exit_code == 1
+        assert "--all" in result.output
+
+    def test_pause_all_then_resume_all(self):
+        tasks = [_add_task(f"Job {n}") for n in range(3)]
+
+        paused = runner.invoke(queue_app, ["pause", "--all"])
+        assert paused.exit_code == 0, paused.output
+        assert "Paused 3 tasks" in paused.output
+        statuses = {t.status for t in get_task_manager().get_all()}
+        assert statuses == {TaskStatus.PAUSED}
+
+        resumed = runner.invoke(queue_app, ["resume", tasks[0].id])
+        assert resumed.exit_code == 0, resumed.output
+        assert f"Resumed 1 task: {tasks[0].id}" in resumed.output
+        assert get_task_manager().get(tasks[0].id).status == TaskStatus.PENDING
+
+    def test_pausing_a_paused_task_says_so(self):
+        task = _add_task("Held", status=TaskStatus.PAUSED)
+
+        result = runner.invoke(queue_app, ["pause", task.id])
+
+        # log_error: main() exits 1 for it.
+        assert f"Couldn't pause {task.id}" in result.output
+        assert "Paused" not in result.output
 
     def test_retry_moves_history_task_back_to_queue(self):
         task = _record_history("Old job")

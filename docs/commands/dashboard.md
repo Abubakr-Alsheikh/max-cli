@@ -38,7 +38,7 @@ Badges next to a section show what needs a look: a green `2` on Download means t
 
 The dashboard remembers whether you left the sidebar open or folded. In a window narrower than 100 columns it always shows icons only.
 
-Each page shows as a neon code: a bar in the page's colour, the key that opens it as two digits, and its name (`02 DOWNLOAD`). Video is cyan, Audio magenta, Downloads green and so on, the same colours Home's BY TYPE chart uses. The open page's bar and code light up; the others are faded.
+Each page shows as a neon code: a bar in the page's colour, the key that opens it as two digits, and its name (`02 DOWNLOAD`). Video is blue, Audio peach, Downloads green, AI orange and so on, the same colours Home's BY TYPE chart uses. The open page's bar and code light up; the others are faded.
 
 For icons, run `max config setup-font` once: it installs a Nerd Font and offers to make it Windows Terminal's font. The pages then show an icon in their colour before each name (`02 󰇚 DOWNLOAD`), and the folded sidebar shows the icons. **Page icons** on the Settings page picks the style:
 
@@ -132,6 +132,8 @@ When you pick a video, an audio file, an image or a PDF on a page that isn't mad
 
 ## Browse
 
+You can also paste a path. Quotes around it are fine, so a path copied in Windows Explorer with `Ctrl+Shift+C` (Copy as path) works as it is, in every path field.
+
 Every Browse button opens the same window. It starts in the folder of the path already in the field, or where you picked from last time.
 
 - **Places** on the left: Home, Desktop, Documents, Downloads, Pictures, Videos and Music (the ones you have), **Max downloads** (the folder the Download page saves into), your pinned folders, folders you picked from lately, and the drives.
@@ -151,7 +153,7 @@ The Activity page (`9`) has three tabs. Queue opens first; the Download page's Q
 The Queue tab shows the work the dashboard runs, one task at a time. At the top, four counters show what's running and waiting, and how many tasks finished or failed today. The light in the corner says whether the queue is running.
 
 - **Now running** shows the running task with its progress, speed and time left. Cancel stops it.
-- **Up next** lists the waiting tasks in the order they'll run. Each one has Pause (or Resume) and Cancel. "Pause all", "Resume all" and "Clear waiting" act on the whole list; "Clear waiting" asks first and leaves the running task alone.
+- **Up next** lists the first 20 waiting tasks in the order they'll run, and counts the rest below them. Each one has Pause (or Resume) and Cancel. "Pause all", "Resume all" and "Clear waiting" act on every waiting task, shown or not; "Clear waiting" asks first and leaves the running task alone.
 - **Finished** shows the last 8 tasks. Retry puts a failed or cancelled task back in line, "Run again" repeats a finished one, and "Open folder" opens where its files went. "All activity (History)" opens the History tab.
 
 ### History
@@ -216,13 +218,13 @@ The Settings page (`,`) edits the same settings as `max config`, saved in `~/.ma
 
 ## Jobs window
 
-Press `J` to open or close the Jobs window above the footer. It shows the task running now, with its progress, speed and time left, then the tasks waiting their turn, then the last few that finished, failed or were cancelled. It opens by itself when you press "Queue for later" on the Download page or "Add to queue" on an action's form.
+Press `J` to open or close the Jobs window above the footer. It shows the task running now, with its progress, speed and time left, then the next 6 tasks waiting their turn and how many more wait, then the last few that finished, failed or were cancelled. It opens by itself when you press "Queue for later" on the Download page or "Add to queue" on an action's form.
 
-While the dashboard is open it runs queued tasks one after another, including any left from earlier runs. To cancel or retry a task, open Activity (`9`).
+When tasks wait, including any left from earlier runs, the dashboard starts the background worker, which runs them one after another in a process of its own at below-normal priority. A batch of videos keeps the computer busy but leaves the dashboard quick. The worker keeps going after you close the dashboard; `max queue cancel --all` or `max queue pause --all` stops it from a terminal. To cancel or retry a task here, open Activity (`9`).
 
 ## Theme
 
-The dashboard uses its own dark theme, `max-cyber`. Press `Ctrl+P` and search "theme" to try another one; the dashboard remembers your choice.
+The dashboard uses its own dark theme, `max-cyber`: blue on deep navy, with orange for the open page, the chosen options and the card you're typing in. Press `Ctrl+P` and search "theme" to try another one; the dashboard remembers your choice.
 
 ## Keyboard Shortcuts
 
@@ -235,11 +237,29 @@ The dashboard uses its own dark theme, `max-cyber`. Press `Ctrl+P` and search "t
 | `?` | Show every shortcut |
 | `J` | Show or hide the Jobs window |
 | `Ctrl+P` | Find any action or page by name; themes |
+| `Ctrl+L` | Ask the AI: opens its page with the cursor in the field |
+| `Ctrl+Y` | Fill in the last action you ran again. Nothing runs until you press Run; passwords stay empty |
+| `Ctrl+G` | Open the folder of the last result |
 | `q` | Quit |
 | `r` | Refresh the pages |
 | `Ctrl+B` | Collapse or expand the sidebar |
 | `Tab` / `Shift+Tab` | Move between buttons and fields |
 | `Enter` | Press the focused button |
+
+On a tool page, also while you type in a field:
+
+| Key | Action |
+|-----|--------|
+| `Ctrl+O` | Browse for the file, or for the path field you're in |
+| `Ctrl+N` | Next action on the page |
+| `Ctrl+R` | Run |
+| `Ctrl+T` | Add to the queue |
+| `Ctrl+C` | Copy the selected text; with nothing selected, clear the field |
+| `Ctrl+Z` | Bring back the text you just cleared |
+
+The Download page has the same keys: `Ctrl+R` downloads, `Ctrl+T` queues, `Ctrl+O` picks the folder to save in and `Ctrl+G` opens it.
+
+A field you reach with `Tab` has its text selected, so press `Ctrl+C` twice there: once to copy, once to clear. On the AI page, `Ctrl+C` in an empty field stops the running request. It never quits the dashboard; `q` or `Ctrl+Q` does.
 
 Number keys and `q` type into a text field when one has focus. Press `Esc` first to leave the field.
 

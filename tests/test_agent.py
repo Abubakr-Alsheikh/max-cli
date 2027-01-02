@@ -1020,6 +1020,99 @@ def test_a_big_batch_of_a_queueable_action_goes_to_the_queue(tmp_path, monkeypat
     assert seen["most"] == 0
 
 
+def _two_songs(folder: Path) -> Path:
+    for name in ("a.m4a", "b.m4a"):
+        (folder / name).write_bytes(b"\0")
+    return folder
+
+
+def test_long_work_on_several_files_asks_first(tmp_path, monkeypatch):
+    """It once queued 36 videos it found itself, without a word: a queueable
+    action on more than one file asks, though it only makes new files."""
+    from max_cli.core.agent.agent import HEAVY_NOTE
+
+    seen = _track_runs(monkeypatch)
+    model = ScriptedModel(
+        *_convert({"target": str(_two_songs(tmp_path)), "format": "mp3"})
+    )
+    agent = _agent(model, tmp_path, answer=False, confirm_heavy=True)
+
+    reply = agent.ask("convert them")
+
+    assert len(agent.asked) == 1
+    assert agent.asked[0].heavy
+    assert agent.asked[0].note() == HEAVY_NOTE
+    assert "2 files" in agent.asked[0].describe()
+    assert [step.kind for step in reply.steps].count(StepKind.DECLINED) == 1
+    assert seen["most"] == 0
+
+
+def test_long_work_on_one_file_doesnt_ask(tmp_path, monkeypatch):
+    _track_runs(monkeypatch)
+    song = _two_songs(tmp_path) / "a.m4a"
+    model = ScriptedModel(*_one_convert(song))
+    agent = _agent(model, tmp_path, answer=False, confirm_heavy=True)
+
+    reply = agent.ask("convert it")
+
+    assert agent.asked == []
+    assert [step.kind for step in reply.steps].count(StepKind.RAN) == 1
+
+
+def test_with_the_setting_off_long_work_doesnt_ask(tmp_path, monkeypatch):
+    seen = _track_runs(monkeypatch)
+    model = ScriptedModel(
+        *_convert({"target": str(_two_songs(tmp_path)), "format": "mp3"})
+    )
+    agent = _agent(model, tmp_path, answer=False, confirm_heavy=False)
+
+    agent.ask("convert them")
+
+    assert agent.asked == []
+    assert seen["most"] >= 1
+
+
+def test_the_setting_decides_by_default(tmp_path, monkeypatch):
+    from max_cli.config import settings
+
+    monkeypatch.setattr(settings, "AGENT_CONFIRM_HEAVY", False)
+    assert _agent(ScriptedModel(), tmp_path).confirm_heavy is False
+    monkeypatch.setattr(settings, "AGENT_CONFIRM_HEAVY", True)
+    assert _agent(ScriptedModel(), tmp_path).confirm_heavy is True
+
+
+def test_a_big_batch_of_a_quick_action_asks_too(tmp_path, monkeypatch):
+    from max_cli.core.agent import agent as agent_module
+
+    _track_runs(monkeypatch)
+    monkeypatch.setattr(agent_module, "HEAVY_BATCH_FILES", 1)
+    for name in ("a.png", "b.png"):
+        (tmp_path / name).write_bytes(b"\0")
+    model = ScriptedModel(
+        _answer(calls=(_call("load_group", {"name": "images"}),)),
+        _answer(
+            calls=(
+                _call(
+                    "run_action",
+                    {
+                        "action": "images.compress",
+                        "arguments": {},
+                        "each": [str(tmp_path / "a.png"), str(tmp_path / "b.png")],
+                    },
+                    "batch",
+                ),
+            )
+        ),
+        _answer("Done."),
+    )
+    agent = _agent(model, tmp_path, confirm_heavy=True)
+
+    agent.ask("shrink the pictures")
+
+    assert len(agent.asked) == 1
+    assert agent.asked[0].heavy
+
+
 def _runs_returning(monkeypatch, outputs: list) -> None:
     from max_cli.core.catalog import runner
 
@@ -1316,12 +1409,19 @@ def test_system_info_names_disks_memory_and_cpu():
 
 
 def test_processes_narrows_by_name():
+    import psutil
+
     from max_cli.core.agent import pc
 
-    found = json.loads(pc.processes("python"))
+    # This test's own program: "python", or "pytest" on Linux.
+    name = psutil.Process().name()
 
-    assert found["matches"] >= 1  # this test runs in one
-    assert all("python" in item["name"].casefold() for item in found["processes"])
+    found = json.loads(pc.processes(name.upper()))
+
+    assert found["matches"] >= 1
+    assert all(
+        name.casefold() in item["name"].casefold() for item in found["processes"]
+    )
 
 
 @pytest.mark.parametrize("name", ["setup.exe", "run.bat", "tool.ps1", "Mail.app"])

@@ -79,8 +79,9 @@ PYTEST_ARGS = (
 COVERAGE_ARGS = ("--cov=max_cli", "--cov-report=", f"--cov-fail-under={COVERAGE_MIN}")
 # With four Pythons side by side, one suite takes 5 to 8 minutes and the
 # coverage run (TYPECHECK_PYTHON) about 10 (2026-10-02, 1,450 tests): 600
-# stopped it at 99%. Past this, it hangs; faulthandler_timeout reports where.
-STEP_TIMEOUT_SECONDS = 1200
+# stopped it at 99%. A busy machine took over 1200 (2027-01-02, 2,300 tests).
+# A stuck test shows long before this: faulthandler_timeout prints its stack.
+STEP_TIMEOUT_SECONDS = 3600
 # Tests that measure time. --full runs them alone after the parallel suites,
 # where two suites at once made the startup budget fail on a busy machine.
 TIMING_MARKER = "timing"
@@ -96,6 +97,7 @@ class StepResult:
     ok: bool
     seconds: float
     output: str
+    warning: bool = False  # a failure here is shown and doesn't fail the check
 
 
 def run_step(
@@ -126,7 +128,7 @@ def run_step(
     output = live_log.read_text(encoding="utf-8", errors="replace")
     live_log.unlink(missing_ok=True)
     if returncode is None:
-        output += f"\nStopped after {STEP_TIMEOUT_SECONDS}s: something hangs."
+        output += f"\nStopped after {STEP_TIMEOUT_SECONDS}s: a test hangs (its stack is above), or the machine is slow."
     return StepResult(
         name=name,
         ok=returncode == 0,
@@ -135,10 +137,15 @@ def run_step(
     )
 
 
+def status(result: StepResult) -> str:
+    if result.ok:
+        return "PASS"
+    return "WARN" if result.warning else "FAIL"
+
+
 def announce(result: StepResult) -> StepResult:
     """Print each step as it finishes, so a long run shows progress."""
-    status = "PASS" if result.ok else "FAIL"
-    print(f"    {status}  {result.name}  ({result.seconds:.0f}s)", flush=True)
+    print(f"    {status(result)}  {result.name}  ({result.seconds:.0f}s)", flush=True)
     return result
 
 
@@ -253,14 +260,24 @@ def changed_steps() -> list[StepResult]:
     changed = changed_files()
     pytest = pytest_program(Path(sysconfig.get_path("scripts")))
     if not changed or any(Path(name).name in WHOLE_SUITE_TRIGGERS for name in changed):
-        tests: list[str] = []  # every test
-        name = f"pytest, whole suite (Python {current_version()})"
-    else:
-        tests = related_tests(changed)
-        if not tests:
-            print("... no tests cover the changed files", flush=True)
-            return results
-        name = f"pytest, {len(tests)} related files (Python {current_version()})"
+        print(f"... pytest, whole suite (Python {current_version()})", flush=True)
+        suite = [pytest, *PYTEST_ARGS, "-m"]
+        for name, marker in (
+            ("pytest, whole suite", f"not {TIMING_MARKER}"),
+            ("timing tests alone", TIMING_MARKER),
+        ):
+            name = f"{name} (Python {current_version()})"
+            result = run_step(name, [*suite, marker])
+            # A busy machine fails the startup budget whatever the change.
+            # GitHub runs the same tests before a merge, and there they count.
+            result.warning = marker == TIMING_MARKER
+            results.append(announce(result))
+        return results
+    tests = related_tests(changed)
+    if not tests:
+        print("... no tests cover the changed files", flush=True)
+        return results
+    name = f"pytest, {len(tests)} related files (Python {current_version()})"
     print(f"... {name}", flush=True)
     results.append(announce(run_step(name, [pytest, *PYTEST_ARGS, *tests])))
     return results
@@ -428,9 +445,8 @@ def report(results: list[StepResult]) -> bool:
             print("\n".join(tail))
             print()
     for result in results:
-        status = "PASS" if result.ok else "FAIL"
-        print(f"{status}  {result.name}  ({result.seconds:.0f}s)")
-    return all(result.ok for result in results)
+        print(f"{status(result)}  {result.name}  ({result.seconds:.0f}s)")
+    return all(result.ok or result.warning for result in results)
 
 
 def check(mode: str = CHANGED) -> int:

@@ -127,6 +127,8 @@ max ai chat
 | `max queue` | Watch and control background jobs | `max queue status` | [Queue](docs/commands/queue.md) |
 | `max tools` | QR code for a link, clipboard helpers | `max tools share http://192.168.1.20:8000` | [Tools](docs/commands/tools.md) |
 | `max config` | AI keys, defaults, FFmpeg | `max config setup` | [Config](docs/commands/config.md) |
+| `max serve` | The video, audio, image and PDF tools as a page in your browser, or on your phone | `max serve --lan` | [Serve](docs/commands/serve.md) |
+| `max skill` | Teach Claude Code, Codex and other AI agents to use Max | `max skill install` | [Skill](docs/commands/skill.md) |
 | `max dashboard` | The terminal dashboard (a bare `max` opens it too) | `max` | [Dashboard](docs/commands/dashboard.md) |
 | `max plugins` | List, inspect, enable and disable plugins | `max plugins list` | [Plugins](#plugins) |
 
@@ -156,11 +158,13 @@ Add `--queue` to a long job and Max puts it in the queue, then starts a backgrou
 max video compress ~/Videos --queue     # one job per video
 max grab download URL --queue
 max queue status                        # what's waiting, running and done
-max queue cancel <task-id>
+max queue cancel <task-id> [<task-id> ...]
+max queue cancel --all                  # stop everything, after a yes
+max queue pause --all                   # hold the waiting jobs; resume --all lets them go
 max queue retry <task-id>
 ```
 
-`--queue` works on the video batch commands except `snap`, on `max audio compress`, `denoise` and `transcribe`, `max pdf ocr` and `max grab download`. The dashboard, the CLI and the worker share one queue, so a job you add in one shows up in the others. If the worker crashes, the next one puts its unfinished jobs back in line. `max queue process` runs the queue in your terminal instead. See [Queue](docs/commands/queue.md).
+`--queue` works on the video batch commands except `snap`, on `max audio compress`, `denoise` and `transcribe`, `max pdf ocr` and `max grab download`. The dashboard, the CLI and the worker share one queue, so a job you add in one shows up in the others. The worker runs below normal priority, so a long batch never makes the dashboard or your other apps lag. Cancelling a running job ends its FFmpeg at once and deletes the half-written file. If the worker crashes, the next one puts its unfinished jobs back in line. `max queue process` runs the queue in your terminal instead. See [Queue](docs/commands/queue.md).
 
 ## The AI agent
 
@@ -197,7 +201,7 @@ Type `max` (or `max dashboard`). In a script or a pipe, a bare `max` prints the 
 | `0` | Extras | QR code for a link, save a clipboard image, copy a text file |
 | `,` | Settings | AI providers and models, defaults, safety, FFmpeg, page icons |
 
-Forms take a file, a folder or a pattern, with **subfolders** and **redo** checkboxes for batches. Queueable forms can send the work to the queue. Other keys: `Ctrl+P` finds any action by name, `J` opens the jobs window, `?` shows help, `Ctrl+B` folds the sidebar to icons, `q` quits.
+Forms take a file, a folder or a pattern, with **subfolders** and **redo** checkboxes for batches. Queueable forms can send the work to the queue. Other keys: `Ctrl+P` finds any action by name, `J` opens the jobs window, `?` shows help, `Ctrl+B` folds the sidebar to icons, `q` quits. In a form, `Ctrl+O` browses for a file, `Ctrl+R` runs, `Ctrl+T` queues and `Ctrl+C` clears the field you're in. Paths pasted with quotes around them (`Ctrl+Shift+C` in Explorer) work as they are.
 
 Each page shows as a neon code in its own colour (`02 DOWNLOAD`), the same colour Home's charts use for it. Run `max config setup-font` once for page icons: it installs a [Nerd Font](https://www.nerdfonts.com/) and sets it as Windows Terminal's font. See [Dashboard](docs/commands/dashboard.md).
 

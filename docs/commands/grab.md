@@ -80,6 +80,8 @@ Older versions showed track **63** on every downloaded MP3. ffmpeg wrote the lin
 
 ### YouTube Troubleshooting
 
+If Max says YouTube refused the connection with its "confirm you're not a bot" check, YouTube distrusts the address you connect from. VPN servers often get this for every video. Turn the VPN off or switch to another server, then try again. The fixes below don't get past this check.
+
 If downloads fail with `HTTP Error 403: Forbidden`, YouTube is probably blocking the default client. Try these fixes:
 
 1. **Install a JavaScript runtime** (required by yt-dlp for YouTube extraction):
@@ -90,10 +92,10 @@ If downloads fail with `HTTP Error 403: Forbidden`, YouTube is probably blocking
    ```bash
    max grab pot-setup
    ```
-   This installs the yt-dlp plugin (`bgutil-ytdlp-pot-provider`), clones the token server, and sets up its Deno dependencies. Deno must be installed and on your PATH first (step 1). After that, `max grab download` detects the provider and uses the `android` client with token fetching. You don't need extra flags. Pass `--yes` (`-y`) to skip the confirmations. In the dashboard, the Download page's Tools card shows whether the fix is installed and has an "Install fix" button.
+   This installs the yt-dlp plugin (`bgutil-ytdlp-pot-provider`), clones the token server, and sets up its Deno dependencies. Deno must be installed and on your PATH first (step 1). After that, `max grab download` lets yt-dlp fetch a token whenever a YouTube client needs one, and goes on without it when the helper is too slow. You don't need extra flags. Pass `--yes` (`-y`) to skip the confirmations. In the dashboard, the Download page's Tools card shows whether the fix is installed and has an "Install fix" button.
 3. **Update yt-dlp** to the latest version:
    ```bash
-   pip install -U yt-dlp
+   pip install -U "yt-dlp[default]"
    ```
 4. **Switch the player client yourself**:
    ```bash
